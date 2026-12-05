@@ -1,5 +1,8 @@
 [Unit]
 Description=Orpheus Audio Events Detection Agent
+# The data root is its own drive: wait for it at boot and never run without
+# it, so recordings and the database cannot land on the root filesystem.
+RequiresMountsFor=/data/orpheus
 After=network.target time-sync.target orpheus-backplane.service
 Wants=orpheus-backplane.service
 
@@ -38,4 +41,6 @@ LogRateLimitBurst=500
 SyslogIdentifier=orpheus-audio-events
 
 [Install]
-WantedBy=multi-user.target
+# data-orpheus.mount: if the data drive drops out and comes back, the mount
+# starts this again (it stopped with the drive). See deploy/storage/.
+WantedBy=multi-user.target data-orpheus.mount

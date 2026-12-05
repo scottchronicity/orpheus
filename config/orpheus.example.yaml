@@ -1,8 +1,28 @@
 # Orpheus Observe Stack Configuration
+# PANNs GPU is opt-in; omitted settings retain the existing in-process backend.
+# See docs/operator-manual/panns-gpu.md for installation and host-memory budgets.
+# audio_events:
+#   backend: gpu_worker      # inprocess (default) | gpu_worker (required GPU) | auto
+#                            # (auto decides once at startup from MemAvailable and can
+#                            # silently pick CPU on a busy cold boot)
+#   device: auto             # auto | cpu | cuda; auto backend respects explicit cpu
+#   gpu_worker:
+#     python: /data/orpheus/venvs/panns-gpu/bin/python # default follows ORPHEUS_DATA_ROOT
+#     clip_ttl_seconds: null # optional classification cutoff after recording ends
+#     max_pending_clips: 2
+#     max_clip_seconds: 40.0
+#     start_memory_mib: 8704 # host MemAvailable before model load
+#     floor_memory_mib: 3800 # observed host MemAvailable stop/admission line, not a reservation
+# Defaults above come from the tested PANNs workload, not universal minima.
+# A full queue blocks event delivery (nothing is rejected); clips wait while the
+# worker is unavailable. Nothing is replayed after a crash. See the guide above.
 # =========================================
 # Canonical configuration for the Orpheus Observe stack.
 # Used on Jetson in production; macOS overrides go in config/.env.orpheus.
-# Copy to /etc/orpheus/orpheus.yaml (Jetson) or use as-is via ORPHEUS_CONFIG_PATH (dev).
+# On a station, the platform install seeds /opt/orpheus/config/orpheus.yaml from this
+# file when none exists; edit that copy. In development, point ORPHEUS_CONFIG_PATH here.
+# The site, cameras, audio devices and speaker below describe one example station:
+# replace them with your own. Keep secrets in /opt/orpheus/config/.env instead.
 # Override any value with environment variables: ORPHEUS_<SECTION>__<KEY>=value
 
 site:
@@ -60,6 +80,8 @@ event_sourcing:
   max_age_seconds: 604800      # 7 days
   max_bytes: 500000000         # ~500 MB (well under the 2GB account store)
 
+# Required even with the NATS backend: mqtt.topics names the topics for every
+# backend, and the config refuses to load without this section.
 mqtt:
   broker_host: "localhost"  # Override: ORPHEUS_MQTT__BROKER_HOST
   broker_port: 1883
@@ -164,7 +186,33 @@ audio:
     auto_discover: true
     # sounds_dir: "/opt/orpheus/sounds"  # Override auto-detection if needed
 
+# Audio output readiness (services/orpheus-audio-output). The playback agent
+# chooses and plays sounds; this keeps the output they go to ready: the output
+# device established, the audio server running, and playback routed to it.
+# Three independent choices: output.type, server.type, reconnect policy.
+# Supported today: a Bluetooth output with a PulseAudio server. The managed
+# PulseAudio loads no ALSA modules, so it never takes the capture interface.
+# Without this section, an existing /etc/orpheus/bluetooth-autoconnect/config.env
+# (the retired autoconnect service) still supplies the speaker and user.
+# See docs/operator-manual/audio-output.md.
+audio_output:
+  enabled: false                  # true once a speaker is paired
+  output:
+    type: bluetooth
+    bluetooth:
+      address: "AA:BB:CC:DD:EE:FF"  # your paired speaker (bluetoothctl paired-devices)
+  server:
+    type: pulseaudio
+    pulseaudio:
+      user: orpheus               # must be the playback agent's user
+  reconnect:
+    enabled: true
+    initial_delay_seconds: 10     # poll interval, and the first retry delay
+    max_delay_seconds: 60         # retry delay ceiling while something is down
+
 dashboard:
+  # host and port are not read by the installed service: orpheus-ui.service
+  # serves on 0.0.0.0:8082 (services/orpheus_ui/systemd/orpheus-ui.service).
   host: "0.0.0.0"
   port: 8080
   poll_interval: 5000
@@ -177,15 +225,20 @@ dashboard:
     - "orpheus-agent-video-motion"
     - "orpheus-agent-bird-detection"
     - "orpheus-agent-crow-detection"
-    - "orpheus-bluetooth-autoconnect"
+    - "orpheus-audio-output"
     - "orpheus-agent-video-snapshotter"
     - "orpheus-agent-video-timelapser"
     - "orpheus-agent-event-correlator"
+    # Optional: the kiosk on the station's own monitor (deploy/kiosk/jetson).
+    # Add it once installed; the dashboard reports a listed unit that is not.
+    # - "orpheus-kiosk"
 
 cameras:
   auth:
     username: "orpheus"
-    password: "orpheus-station-2025"
+    # Your cameras' RTSP password. Better: leave this and set
+    # ORPHEUS_CAMERAS__AUTH__PASSWORD in /opt/orpheus/config/.env.
+    password: "change-me"
 
   # Global video motion detection settings (applies to all cameras)
   motion_detection:
@@ -207,6 +260,8 @@ cameras:
     enabled: true
     snapshots:
       interval: "5m"
+    # Each timelapse's retention_days is logged, not applied: storage.retention
+    # (the storage sweep) decides what is deleted.
     timelapses:
       - label: "daily"
         start_time: "23:00"
@@ -406,6 +461,10 @@ cameras:
 
 storage:
   base_path: "/data/orpheus"
+  # The data drive itself is host setup, not this file: mount it at
+  # /data/orpheus by UUID in /etc/fstab, then `make install-data-root-recovery`
+  # remounts it when it reconnects and sets its SCSI command timeout (default
+  # 30 s; `make install-data-root-recovery DATA_DRIVE_TIMEOUT=<seconds>`).
   format:
     audio: "flac"
     video: "mp4"
@@ -490,16 +549,33 @@ storage:
     # station were configured when it is not.
 
 detection:
+  # Reserved: nothing reads this section today. Each agent has its own
+  # thresholds (bird_detection.confidence_threshold, crow_detection, ...).
   min_confidence: 0.8
   species_of_interest: []
   audio_model: "birdnet"
+  # Reserved selection value; no video DNN currently consumes this field.
+  # Shipped video agents use OpenCV capture and motion detection.
   video_model: "yolo"
 
+crow_detection:
+  enabled: true
+  # Torch backend: auto selects CUDA when available, else CPU; mps only when named.
+  # Explicit cuda/mps selections fail at startup when unavailable.
+  device: auto
+  quality_threshold: 0.5
+
 bird_detection:
+  # Replaced by $ORPHEUS_DATA_ROOT/models/birdnet.onnx when ORPHEUS_DATA_ROOT is
+  # set (always, on a station); to use another file set
+  # ORPHEUS_BIRD_DETECTION__MODEL_PATH.
   model_path: "/data/orpheus/models/birdnet.onnx"
+  # ONNX Runtime provider: auto selects an installed CUDA EP, else CPU; coreml only when named.
+  # CUDA/CoreML require a compatible ONNX Runtime build in this agent's runtime.
+  execution_provider: auto
   confidence_threshold: 0.1
-  location_lat: 42.970151
-  location_lon: -85.660179
+  # The geographic filter uses site.lat/site.lon. location_lat/location_lon here
+  # would override them for this agent only; leave them unset.
   # Geographic-filter tuning. Defaults shown; usually no need to override.
   # See agents/orpheus-agent-bird-detection/src/orpheus_agent_bird_detection/birdnet.py
   # for the full admit rule. Briefly:
@@ -597,11 +673,13 @@ correlation:
 # subscribes to playback events and TAGS (does not drop) entities that overlap a
 # playback window with is_self_generated=true, so the system doesn't mistake
 # hearing itself for wildlife. buffer_seconds pads each window's tail to catch
-# reverb / slightly-late triggers.
+# reverb / slightly-late triggers. max_playback_seconds bounds how long a start
+# event remains active if playback exits before publishing its measured finish.
 corollary_discharge:
   # Off by default: tagging is new behavior, so the flag is the rollback.
   enabled: false
   buffer_seconds: 2.0
+  max_playback_seconds: 300.0
 
 # Weather-station ingestion ([FEATURE] Ecowitt Weather Station Integration).
 # Polls a local weather station and stores readings in the detections DB (so
@@ -673,10 +751,11 @@ public:
   # confidence_bands: {}        # unset -> the band is omitted, never guessed
 
 video_snapshotter:
-  retention_days: 547  # ~1.5 years; old snapshots are purged automatically
+  # Not applied: storage.retention (the storage sweep) decides what is deleted.
+  retention_days: 547
 
 hardware:
-  platform: "auto"
+  platform: "auto"   # reserved: nothing reads it today
 
 logging:
   level: "INFO"

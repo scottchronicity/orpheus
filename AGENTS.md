@@ -4,8 +4,11 @@ You are an AI coding agent working in the Orpheus repository. **Read this
 file completely before doing anything else.** It is short by design.
 
 After reading the non-negotiables below, follow the **navigation map**
-to the deep-dive doc relevant to your task. Don't try to memorise
-everything — just know where to look.
+to the deep-dive doc relevant to your task. Then use the [documentation
+index](docs/index.md) to find the feature design, decision records, and operator
+guide for the work. Read the applicable pages before proposing changes. If you
+arrived from outside the repository, start from the target checkout's
+instructions and docs.
 
 ---
 
@@ -24,7 +27,11 @@ this repo, remember these.
 2. **Before opening or pushing to a PR, run `make lint` and `make
    test-all` from the repo root.** Or at minimum the per-component
    equivalents for every component you touched. If you skip this, you
-   are buying CI debugging time with the user's money.
+   are buying CI debugging time with the user's money. `test-all` runs
+   each component's own `make test`, not what CI runs (the root
+   `coverage-*`, `test-e2e`, `test-bdd`, `test-bash`, `docs-build`): also run
+   the `pr-tests.yml` commands for the jobs your change touches
+   ([13-ci-cd](docs/agent-instructions/13-ci-cd.md)).
 
 3. **Stage in batches, not file-by-file.** Make the working tree look
    how you want it, run `git status` ONCE to verify nothing weird is
@@ -74,8 +81,11 @@ this repo, remember these.
     exist for this work. Don't create a second PR for the same branch.
 
 11. **Read CLAUDE.md / AGENTS.md / project skill instructions at the
-    start of every session.** Don't skim. The user's prior session
-    cost was paid because past agents skimmed.
+    start of every session.** Before changing architecture, configuration,
+    runtimes or deployment, read the [architecture contract](docs/ARCHITECTURE.md#architecture-contract),
+    [ADR 0020](docs/adr/0020-portable-capabilities-and-runtime-boundaries.md)
+    and the affected component's docs. Configure capabilities, preserve domain
+    semantics, and respect independent runtime/resource ownership. Don't skim.
 
 12. **When you add or change a feature, you MUST update the docs in the
     same change** — the [Operator's Manual](docs/operator-manual/index.md)
@@ -109,6 +119,13 @@ architectural understanding which trumps deployment knowledge.
 
 ### Architecture (read when the task touches data flow)
 
+Start with the [canonical architecture contract](docs/ARCHITECTURE.md#architecture-contract).
+Backend changes must preserve publication, persistence and lineage; the correlator's
+inactivity window is not a classification deadline. Python versions belong to
+components. Unsupported selections fail clearly; `auto` respects explicit choices.
+Use the [shared-branch and independent-review workflow](docs/agent-instructions/12-git-and-lfs.md#shared-development-and-independent-review)
+for implementation milestones. Tests and self-review are not independent acceptance.
+
 | File | What it covers |
 |---|---|
 | [`docs/agent-instructions/20-architecture.md`](docs/agent-instructions/20-architecture.md) | Holonic-agents model, monorepo layout, where each component lives, what platforms run what. |
@@ -122,6 +139,18 @@ architectural understanding which trumps deployment knowledge.
 | [`docs/agent-instructions/30-recipes-adding-agent.md`](docs/agent-instructions/30-recipes-adding-agent.md) | Step-by-step: every file you must update to add a new orpheus-agent-X. |
 | [`docs/agent-instructions/31-recipes-schema-changes.md`](docs/agent-instructions/31-recipes-schema-changes.md) | Step-by-step: every spot you must update when adding a schema field. |
 | [`docs/agent-instructions/32-recipes-frontend-page.md`](docs/agent-instructions/32-recipes-frontend-page.md) | Step-by-step: adding a new page or panel to the React UI. |
+
+### Configuration
+
+Before changing an agent's settings, defaults, validation or resource limits,
+read the [Operator's Manual configuration section](docs/operator-manual/index.md#2-configuration),
+the affected feature's operator guide and design, and
+[ADR 0018](docs/adr/0018-distributed-backplane-and-config-service.md).
+Trace the agent's `OrpheusConfig` values from YAML, optional distributed config
+and host environment overrides to the code that uses them. Keep deployment
+policy in the owning agent's configuration. Use measurements from a single
+installation to inform defaults, and justify any limits that apply to every
+deployment.
 
 ### Deployment
 
@@ -147,7 +176,7 @@ for the schema half and the [runbooks](docs/runbooks/) for the deploy half.
 
 ---
 
-## Other documentation in this repo (FYI, not required reading)
+## Documentation by audience
 
 **One tree, two audiences.** The `docs/` tree is the documentation — for people and
 for you. There is no separate agent doc set to keep in sync: this file holds what is

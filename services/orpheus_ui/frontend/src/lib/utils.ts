@@ -111,23 +111,31 @@ export function getSpeciesDisplayName(code: string, commonName?: string): string
   return SPECIES_DISPLAY_NAMES[code] ?? code
 }
 
+/** Calendar date in the browser's timezone, suitable for a date input. */
+export function localDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
 /**
  * Format an ISO 8601 timestamp to the user's local timezone
  * 
  * @param isoString - ISO 8601 timestamp string (e.g., "2026-01-18T10:00:00Z")
  * @returns Formatted date-time string in user's locale (e.g., "Jan 18, 2026, 4:30:05 PM")
  */
-export function formatDateTime(isoString: string): string {
+export function formatDateTime(isoString: string, timeZone?: string): string {
   try {
     const date = new Date(isoString)
-    
+
     // Check if date is valid
     if (isNaN(date.getTime())) {
       return isoString // Return original string if invalid
     }
-    
+
     // Use Intl.DateTimeFormat for locale-aware formatting
-    // Medium date + medium time format
+    // Medium date + medium time format. timeZone undefined => browser-local
+    // (the default); pass "UTC" to render in UTC for the timezone toggle.
     return new Intl.DateTimeFormat(undefined, {
       year: 'numeric',
       month: 'short',
@@ -136,6 +144,7 @@ export function formatDateTime(isoString: string): string {
       minute: '2-digit',
       second: '2-digit',
       hour12: true,
+      ...(timeZone ? { timeZone } : {}),
     }).format(date)
   } catch (error) {
     console.error('Error formatting date:', error)

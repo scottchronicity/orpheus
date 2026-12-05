@@ -147,7 +147,7 @@ If audio capture isn't working, the `audio-motion` agent will log errors but the
 
 ### Camera credentials
 
-Video agents connect to cameras over **RTSP** over your LAN. WSL2's default NAT networking should reach them fine. The config ships with 4 cameras pre-configured using credentials `orpheus` / `orpheus-station-2025`. Without RTSP cameras, the video agents start but stay idle.
+Video agents connect to cameras over **RTSP** over your LAN. WSL2's default NAT networking should reach them fine. The config ships with 4 cameras pre-configured with the RTSP user `orpheus` and a placeholder password: set your cameras' password as `cameras.auth.password`, or better as `ORPHEUS_CAMERAS__AUTH__PASSWORD` in `/opt/orpheus/config/.env`. Without RTSP cameras, the video agents start but stay idle.
 
 ---
 
@@ -193,9 +193,9 @@ make dev-restart SVC=bird-detection   # Restart one service
 
 | Limitation | Impact | Workaround |
 | --- | --- | --- |
-| No GPU acceleration assumed | Only affects the two torch models; BirdNET is CPU everywhere | Acceptable for demo/dev |
+| BirdNET uses CPU | The installed ONNX Runtime build exposes no supported accelerator | Configure `bird_detection.execution_provider` and install a compatible runtime in the BirdNET agent environment |
 | Audio capture from Windows host | Requires `usbipd-win` or network audio | Skip audio; rest of stack still works |
-| No Bluetooth auto-connect | `orpheus-bluetooth-autoconnect` is Linux/Jetson-focused | Untested on WSL2; likely won't work |
+| No managed audio output | `orpheus-audio-output` needs BlueZ and PulseAudio | Untested on WSL2; leave `audio_output.enabled: false` |
 | `/mnt/c/` performance | Git LFS and `make install` stall on Windows-mounted drives | Clone inside `~` (WSL2 native filesystem) |
 | systemd units | Services' `install.sh` scripts target Jetson | Use `make dev-stack` instead of systemd |
 

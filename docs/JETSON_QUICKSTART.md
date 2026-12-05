@@ -12,27 +12,34 @@ For macOS development, see [macOS Quick Start](MACOS_QUICKSTART.md). For Windows
 | --- | --- | --- |
 | **NVIDIA Jetson Orin NX** | Edge GPU for real-time inference | [Yahboom dev board](https://www.yahboom.net/) or similar |
 | **JetPack + L4T** | CUDA and cuDNN for the board | The version this project targets is recorded in [`platform/jetson-orin-nx-yahboom/README.md`](https://github.com/scottchronicity/orpheus/blob/main/platform/jetson-orin-nx-yahboom/README.md) — that file is the authority for the board's OS and JetPack, and this page does not restate it |
-| **Python 3.9.x** | Every component pins `>=3.9, <3.10` | See the note below |
-| **libportaudio2** | Audio I/O (sounddevice) | `sudo apt install libportaudio2` |
-| **libsndfile1** | Audio file reading/writing | `sudo apt install libsndfile1` |
+| **Python 3.9 and 3.12** | Components choose their own: most need 3.9 (at least 3.9.5); GPS and the event correlator need 3.12 | On a station, `make services-install` installs both; see the note below |
+| **libportaudio2** | Audio I/O (sounddevice) | On a station, `make services-install` installs it; elsewhere `sudo apt install libportaudio2` |
+| **libsndfile1** | Audio file reading/writing | On a station, `make services-install` installs it; elsewhere `sudo apt install libsndfile1` |
 | **mosquitto** (optional) | Only for the `mqtt` fallback backplane — the default NATS broker is downloaded by the backplane's `make install` | `sudo apt install mosquitto mosquitto-clients` |
-| **Git LFS** | ML model storage | `sudo apt install git-lfs && git lfs install` |
+| **Git LFS** | ML model storage | On a station, `make services-install` installs it and fetches the models; elsewhere `sudo apt install git-lfs && git lfs install` |
 | **Node.js 20+** | Only for a developer-style `make install` — `make install-service` fetches its own Node. See [Node.js: what needs it, and when](ORPHEUS_UI.md#nodejs-what-needs-it-and-when) | `curl -fsSL https://deb.nodesource.com/setup_20.x \| sudo -E bash - && sudo apt install nodejs` |
-| **ffmpeg** | Timelapse video generation | `sudo apt install ffmpeg` |
+| **ffmpeg** | Timelapse video generation | On a station, `make services-install` installs it; elsewhere `sudo apt install ffmpeg` |
 
-> **Where `python3.9` comes from.** The Makefiles look for an interpreter named
-> `python3.9` on `PATH` (`PYTHON_SYSTEM`, default `python3.9`) and require at
-> least 3.9.5 (`PYTHON_REQUIRED_VERSION`). If your JetPack image already ships
-> one, use it — a system interpreter built for the board is the one that carries
-> working CUDA and cuDNN bindings, and replacing it is how people break GPU
-> inference. If it does not ship one, install 3.9.5 with uv and point the build
-> at it: `uv python install 3.9.5` then
-> `export PYTHON_SYSTEM=$(uv python find 3.9.5)`. Check which case you are in
-> before you start: `python3.9 --version`.
+> **Where Python 3.9 comes from.** Components that retain the repository default
+> look for `python3.9` and require at least 3.9.5. Prefer the JetPack interpreter
+> for those agent environments when available; otherwise install a compatible
+> interpreter with uv and set `PYTHON_SYSTEM`. The PANNs CUDA worker has its own
+> isolated Python 3.8 environment and vendor stack. Do not use a standalone
+> interpreter for that worker unless it has been validated against the installed
+> JetPack/CUDA libraries.
+
+GPS and the event correlator need Python 3.12, which `make provision-python`
+installs at `/opt/orpheus/python` without replacing the Jetson's system Python
+(`make services-install` runs it on a station). Which component uses which interpreter, and how to override it,
+is in [Component Python environments](operator-manual/index.md#component-python-environments).
 
 ---
 
 ## Clone and Install
+
+On a station, cloning is all this section needs: `make services-install`
+([Production Mode](#production-mode-systemd)) installs the packages, fetches
+the models and does the rest. The other commands set up a development checkout.
 
 ```bash
 cd ~
@@ -87,13 +94,10 @@ Key settings to review:
 
 Orpheus writes audio clips, video, snapshots, and detection data continuously. An external SSD is recommended.
 
-```bash
-# Example: Samsung T7 mounted at /data
-sudo mkdir -p /data/orpheus
-sudo chown $USER:$USER /data/orpheus
-```
-
-Ensure `storage.base_path` in your config points to this path.
+`make services-install` mounts the drive at `/data/orpheus` itself, not at
+`/data` (the services restart with that mount), and gives its top directory
+to the service user. Keep `storage.base_path` at `/data/orpheus` on a station;
+the installed units require that path.
 
 ---
 
@@ -124,18 +128,82 @@ Run `make` as your normal user — never `sudo make`. Targets that need
 root (like `install-service`) invoke `sudo` internally for just those
 steps, and `make install` actively rejects running as root.
 
-### 1. Install the platform library first
+### 0. Before you install: the hardware and the network
+
+The installer does all the software setup. What it cannot do is plug things in:
+
+1. **The data drive**, connected over a powered USB 3 link (`lsusb -t` should
+   show `Driver=uas` at `5000M` or more), with an ext4, xfs or btrfs
+   filesystem. A new drive needs one first, because the installer never
+   formats a drive: `sudo mkfs.ext4 -L orpheus-data /dev/sdX1` (check the
+   device with `lsblk -f`). If `/etc/fstab` already mounts a drive at
+   `/data/orpheus`, that line is kept.
+2. **The audio interface** (the Behringer UMC), connected over USB.
+3. **Network access** for apt, PyPI and the models' Git LFS download
+   (about 1.5 GB), and `sudo`.
+
+### 1. Install: one command
 
 ```bash
-cd ~/orpheus/platform/orpheus-common
-make install-service
+cd ~/orpheus
+make services-install    # the host setup, then every component
+make services-start
 ```
 
-This installs the shared library to `/opt/orpheus/platform/orpheus-common` and deploys the default config to `/opt/orpheus/config/`.
+`make services-install` first sets up the host, in this order, and only then
+installs the units. Each step changes nothing it finds already done, so running
+it again is safe:
 
-### 2. Install services
+1. **Packages:** `python3.9`, `python3.9-venv`, `python3.8-venv`, `git-lfs`,
+   `rsync`, `libportaudio2`, `libsndfile1`, `ffmpeg`, `bluez` and PulseAudio
+   (only the missing ones), and a pinned `uv` at `/opt/orpheus/tools/uv`.
+2. **Data drive:** finds it (the one unmounted ext4, xfs or btrfs filesystem on
+   a disk not in use; `DATA_DRIVE_UUID=<uuid>` names it), adds
+   `UUID=<uuid> /data/orpheus <type> defaults,nofail 0 2` to `/etc/fstab`,
+   mounts it and checks it is mounted read-write. See
+   [Data & retention](operator-manual/index.md#7-data-retention).
+3. **System log size limit:** Ubuntu's own rotation rule also rotates syslog
+   and the kernel log at 500 MB. See
+   [Rotating the system logs by size](operator-manual/index.md#rotating-the-system-logs-by-size).
+4. **Clock guard** (effective from the next boot): Orpheus starts only on a
+   real clock after a cold boot.
+5. **Data-drive recovery:** the drive is mounted again, and the services
+   restarted, when it reconnects; its SCSI command timeout is set to 30 s
+   whenever it appears (`DATA_DRIVE_TIMEOUT=<seconds>` to change it).
+6. **Python 3.12** for GPS and the event correlator (`make provision-python`).
+7. **ALSA alias** `orpheus_umc`, which the config's audio devices name, by the
+   UMC interface's card id (`AUDIO_CARD=<id>` names another card).
+8. **Models:** fetched from Git LFS, each checked against the SHA-256 its
+   pointer records, and copied to `/data/orpheus/models`. A model already
+   there with different content is kept, not overwritten.
+
+It stops before installing any unit, saying what to do, when a person is
+needed: no data drive or several possible ones, files on the system disk at
+`/data/orpheus`, no audio interface, the models' download failing, another
+logrotate rule for the same logs, or `/data/orpheus` being a directory on
+another mount. Fix that and run it again. `make verify-deploy` checks the
+result once the services run.
+
+Optional, because it changes the whole host's journal and restarts journald:
+`make install-log-bounds` (see
+[Keeping the system disk safe](operator-manual/index.md#8-keeping-the-system-disk-safe)).
+
+### Installing a subset
+
+The per-component sequence below is the alternative for installing a subset
+deliberately. Note that it leaves out `audio-events` — the PANNs classifier —
+so a station built from it alone identifies birds but not other sounds. It does
+none of the host setup above: install the subset with
+`make install-host COMPONENTS="..."`, which sets the clock guard, data-drive
+recovery and the log size limit, or run the steps you need, for example
+`make install-host-packages install-data-drive provision-python install-models`.
 
 ```bash
+# Platform library first: /opt/orpheus/platform/orpheus-common and the default
+# config in /opt/orpheus/config/
+cd ~/orpheus/platform/orpheus-common
+make install-service
+
 # Messaging backplane (NATS + JetStream by default; BACKPLANE_BROKER=mqtt for mosquitto)
 cd ~/orpheus/services/orpheus-backplane
 make install    # installs, enables + starts orpheus-backplane
@@ -145,21 +213,6 @@ cd ~/orpheus/services/orpheus_ui
 make install-service
 sudo systemctl start orpheus-ui
 ```
-
-### 3. Install agents
-
-On a station, install the whole set in one line:
-
-```bash
-cd ~/orpheus
-make services-install    # every component, including audio-events, audio-playback,
-                         # gps and bluetooth-autoconnect, which the list below omits
-make services-start
-```
-
-The per-component sequence below is the alternative for installing a subset
-deliberately. Note that it leaves out `audio-events` — the PANNs classifier —
-so a station built from it alone identifies birds but not other sounds.
 
 ```bash
 # Audio motion detection
@@ -235,10 +288,10 @@ sudo systemctl stop 'orpheus-*'
 3. If cameras are connected, video motion and snapshots will populate automatically.
 4. BirdNET identifications appear when bird calls are detected.
 
-> **Note:** BirdNET runs on the CPU everywhere, the Jetson included: it is an
-> ONNX model and the session is built with the default CPU provider. Expect a
-> couple of seconds per clip. The GPU is used by the two torch models,
-> crow-detection and audio-events, which take a `device` setting.
+> **Note:** BirdNET defaults to ONNX Runtime's best available supported
+> provider. CUDA acceleration requires a compatible ONNX Runtime GPU package in
+> the BirdNET agent environment; the standard CPU package remains the default.
+> This setting does not itself validate a Jetson CUDA stack.
 
 ---
 
@@ -308,7 +361,7 @@ sudo chown -R orpheus:orpheus /data/orpheus/
 
 ```bash
 # Test RTSP connectivity
-ffprobe "rtsp://orpheus:orpheus-station-2025@orpheus-eye-1:554/cam/realmonitor?channel=1&subtype=0"
+ffprobe "rtsp://<user>:<password>@orpheus-eye-1:554/cam/realmonitor?channel=1&subtype=0"
 ```
 
 Check that cameras are powered, on the same network, and credentials are correct in `/opt/orpheus/config/orpheus.yaml`.

@@ -1,5 +1,8 @@
 [Unit]
 Description=Orpheus Bird Detection Agent
+# The data root is its own drive: wait for it at boot and never run without
+# it, so recordings and the database cannot land on the root filesystem.
+RequiresMountsFor=/data/orpheus
 After=network.target time-sync.target orpheus-backplane.service orpheus-agent-audio-motion.service
 Wants=orpheus-backplane.service orpheus-agent-audio-motion.service
 
@@ -39,4 +42,6 @@ LogRateLimitBurst=500
 SyslogIdentifier=orpheus-agent-bird-detection
 
 [Install]
-WantedBy=multi-user.target
+# data-orpheus.mount: if the data drive drops out and comes back, the mount
+# starts this again (it stopped with the drive). See deploy/storage/.
+WantedBy=multi-user.target data-orpheus.mount

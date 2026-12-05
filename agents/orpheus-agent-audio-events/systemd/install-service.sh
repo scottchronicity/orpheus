@@ -36,8 +36,8 @@ ensure_python() {
   version="$(${PYTHON_BIN} -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
   local major minor micro
   IFS='.' read -r major minor micro <<< "${version}"
-  if [[ "${major}" -ne 3 || "${minor}" -lt 9 ]]; then
-    err "Python 3.9+ required, found ${version}"
+  if [[ "${major}" -ne 3 || "${minor}" -ne 9 ]]; then
+    err "Python 3.9 required (pyproject: >=3.9,<3.10), found ${version}"
     exit 1
   fi
 }
@@ -73,24 +73,14 @@ setup_venv() {
   "${PYTHON_BIN}" -m venv "${INSTALL_ROOT}/venv"
   "${INSTALL_ROOT}/venv/bin/pip" install --upgrade pip
   
-  # Install orpheus-common from central installation
-  local orpheus_common_path="/opt/orpheus/platform/orpheus-common"
-  if [[ -d "${orpheus_common_path}" ]]; then
-    log "Installing orpheus-common from ${orpheus_common_path}"
-    "${INSTALL_ROOT}/venv/bin/pip" install "${orpheus_common_path}"
-  else
-    warn "orpheus-common not found at ${orpheus_common_path}"
-    warn "Run: sudo /opt/orpheus/platform/orpheus-common/systemd/install.sh first"
-    warn "Attempting to install from requirements.txt (may fail in production)"
-  fi
-  
-  # Install other dependencies (excluding orpheus-common editable install)
-  local source_root
+  local source_root orpheus_common_path
   source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  local tmp_req="$(mktemp)"
-  grep -vE '^-e[[:space:]]+\.\./\.\./platform/orpheus-common' "${source_root}/requirements.txt" > "${tmp_req}"
-  "${INSTALL_ROOT}/venv/bin/pip" install -r "${tmp_req}"
-  rm -f "${tmp_req}"
+  orpheus_common_path="/opt/orpheus/platform/orpheus-common"
+  if [[ ! -d "${orpheus_common_path}" ]]; then
+    orpheus_common_path="${source_root}/../../platform/orpheus-common"
+  fi
+  "${INSTALL_ROOT}/venv/bin/python" -m pip install \
+    "${orpheus_common_path}" "${source_root}/../../platform/orpheus-inference" "${INSTALL_ROOT}"
 }
 
 install_service() {

@@ -145,6 +145,47 @@ class TestDashboardConfigServices:
         config = DashboardConfig.from_dict(data)
         assert config.services == ["service1", "service2", "service3"]
 
+    def test_default_services_match_the_canonical_example(self):
+        """The code fallback and config/orpheus.example.yaml are one inventory.
+
+        Regression: the fallback drifted from the example (it lacked
+        orpheus-audio-output), so a config without dashboard.services and a
+        config copied from the example showed different services.
+        """
+        import yaml
+
+        from orpheus_common.config import DEFAULT_DASHBOARD_SERVICES
+
+        example = Path(__file__).resolve().parents[3] / "config" / "orpheus.example.yaml"
+        services = yaml.safe_load(example.read_text())["dashboard"]["services"]
+        assert DEFAULT_DASHBOARD_SERVICES == services
+        assert DashboardConfig.from_dict({}).services == services
+
+    def test_default_services_name_no_retired_units(self):
+        from orpheus_common.config import DEFAULT_DASHBOARD_SERVICES
+
+        assert "orpheus-mqtt" not in DEFAULT_DASHBOARD_SERVICES
+        assert "orpheus-bluetooth-autoconnect" not in DEFAULT_DASHBOARD_SERVICES
+
+    def test_default_services_are_all_installed_by_services_install(self):
+        """An optional unit (the kiosk) in the fallback shows as not installed on
+        every host without it; the default lists what make services-install installs."""
+        import re
+
+        from orpheus_common.config import DEFAULT_DASHBOARD_SERVICES
+
+        root = Path(__file__).resolve().parents[3]
+        makefile = (root / "Makefile").read_text()
+        block = makefile.split("\nservices-install:", 1)[1].split("\n\n", 1)[0]
+        dirs = re.findall(r"\$\(MAKE\) -C (\S+) install-service", block)
+        installed = {
+            unit.stem for d in dirs for unit in (root / d / "systemd").glob("*.service")
+        }
+        assert dirs, "could not read services-install from the root Makefile"
+        assert set(DEFAULT_DASHBOARD_SERVICES) <= installed, (
+            set(DEFAULT_DASHBOARD_SERVICES) - installed
+        )
+
     def test_dashboard_services_invalid_type(self):
         """DashboardConfig should raise ConfigError for invalid services type."""
         data = {"services": 123}
@@ -547,3 +588,27 @@ class TestAgentsSectionGuards:
     def test_scalar_agents_section_raises_config_error(self):
         with pytest.raises(ConfigError, match="agents must be a mapping"):
             self._load("fast")
+
+
+
+class TestEnvironmentValueTypes:
+    """Digits from the environment are numbers; boolean settings still accept 0/1."""
+
+    def test_digits_are_numbers_and_words_are_booleans(self):
+        from orpheus_common.config import _parse_env_value
+
+        assert _parse_env_value("1") == 1 and type(_parse_env_value("1")) is int
+        assert type(_parse_env_value("0")) is int
+        assert _parse_env_value("true") is True and _parse_env_value("off") is False
+
+    def test_integer_setting_of_one_reaches_the_config_as_an_integer(self, monkeypatch):
+        monkeypatch.setenv("ORPHEUS_AUDIO_EVENTS__GPU_WORKER__MAX_PENDING_CLIPS", "1")
+        cfg = OrpheusConfig.from_dict({})
+        value = cfg._raw["audio_events"]["gpu_worker"]["max_pending_clips"]
+        assert value == 1 and type(value) is int
+
+    def test_boolean_setting_still_accepts_zero_and_one(self, monkeypatch):
+        from orpheus_common.config import _as_bool
+
+        assert _as_bool(1) is True and _as_bool(0) is False
+        assert _as_bool(2) == 2 and _as_bool("x") == "x"

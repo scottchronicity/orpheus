@@ -51,6 +51,7 @@ JetStream.
 | **Audio Events page** | Browse and filter the non-bird soundscape by AudioSet label. |
 | **Equivalences page** | Review, accept, or reject proposed cross-classifier equivalences, and see when the discovery scan last ran. |
 | **Entity type chips and self-generated tags** | Visible on entity rows. |
+| **Kiosk display** — *optional* | `/kiosk` is a full-screen, read-only station view for an always-on screen: latest sightings, today's counts, a camera snapshot, live microphone levels and station health. It opens in any browser, signs in as the guest, is configured by its URL, and installs nothing on the station. See [Kiosk display](operator-manual/kiosk.md). |
 | **Diagnostics page** | Correlator health (including chain-completion latency), storage trend, a cross-agent error feed, agent presence, audio system health, and a service log viewer. |
 | **Weather card** — *stubbed* | The card, the database table, and the `orpheus-weather` ingestor are in place, but the Ecowitt field mapping is unimplemented: the provider raises on every parse, so the ingestor exits on its first poll and no reading reaches the card. Tracked as *Finish the weather integration — real gateway parsing and a dashboard card*. |
 | **External species links** | Detections link out to iNaturalist, Wikipedia, and GBIF (AudioSet for sound labels). |
@@ -61,6 +62,7 @@ JetStream.
 
 | What | Detail |
 |---|---|
+| **Audio output service** | `orpheus-audio-output` replaces `orpheus-bluetooth-autoconnect`. It keeps the speaker connected, runs its own PulseAudio that never touches the recording interface, routes playback to the speaker, and reports health. Configure it under `audio_output` (output device, audio server and reconnect policy, each set separately). See [Audio output](operator-manual/audio-output.md). |
 | **Post-upgrade verification** | `make verify-deploy` checks every component's install, service state, models, and that the database still reads. |
 | **Safer upgrades** | `make update-services` now stops on the first failure instead of reporting success; the [rollout runbook](runbooks/jetson-rollout.md) documents the stop-swap-start procedure used in production. |
 | **One component owns retention** | `orpheus-storage-sweep` is now the only thing that deletes a recording — a one-shot on a 15-minute timer, installed with the platform library. No agent trims its own directory any more, which is what lets one component weigh every category against the single filesystem they share. Timelapses, which nothing used to clean at all, are covered like everything else. See [Data & retention](operator-manual/index.md#7-data-retention). |
@@ -68,6 +70,9 @@ JetStream.
 | **See it before it acts** | `make storage-report` decides exactly what a real sweep would and deletes nothing, printing a per-category table of size, ceiling, floor, and the action it would take. The first sweep after an install is report-only for `first_run_grace_hours` (default 24), so the numbers are reviewable before anything is removed. Every sweep that deletes writes a CSV manifest of exactly which files went. `sudo systemctl disable --now orpheus-storage-sweep.timer` or `storage.retention.sweep_enabled: false` stops all deletion. |
 | **Row retention** — *stubbed* | `storage.retention.detections_days` is accepted and nothing applies it, so detection history grows unbounded. Tracked as *Enforce detections_days — retention for database rows*. |
 | **Host log bounds** | Every shipped unit now carries a log rate limit (`LogRateLimitBurst=500`/30s against systemd's default of 10,000) and names itself in syslog, so one stuck service cannot emit gigabytes a day and an operator can tell which one is shouting. Container logs are capped at 20 MB × 3 per service, and `make dev-stack` trims its own log files. What is *not* bounded by default is the journal's mirror into `/var/log/syslog`, which logrotate bounds by schedule rather than size — `make install-log-bounds` opts into a persistent, capped journal with the mirror off, and `make verify-deploy` reports root-filesystem headroom and warns when you have not. See [Keeping the system disk safe](operator-manual/index.md#8-keeping-the-system-disk-safe). |
+| **The data drive at boot, and when it drops out** | Every data-root service waits for the data drive's mount (`RequiresMountsFor=/data/orpheus`), never starts without it, and stops if it goes away, instead of writing onto the root filesystem. `make install-data-root-recovery` (part of `make install-host`) adds a udev rule that mounts the drive again when it reappears, after `fsck`, and each data-root service restarts with the mount. The drive is identified as `/etc/fstab` names it (`UUID=` and the like), so any disk works. `make verify-deploy` checks both. See [Data & retention](operator-manual/index.md#7-data-retention), which also covers connecting the drive (powered USB 3, `lsusb -t`) and unplugging it safely. |
+| **The clock at boot** | `make install-clock-guard` holds the data-root services until NTP has set the clock (bounded at 300 s), and on a Jetson stops a batteryless RTC from setting the clock back to 1970. `scripts/repair-clock-step.py` repairs rows recorded on a wrong boot clock. |
+| **The journal of a boot that lost power is kept** | The `make install-log-bounds` drop-in no longer sets `MaxRetentionSec`. After an unclean boot journald renames the journal it was writing, stamped with the not-yet-set clock, and a retention limit deleted it at once. The size caps still bound the journal. |
 | **Per-agent tick rates** | The optional `agents:` block tunes the heartbeat cadence of any agent built on the actor base — every one except the video snapshotter and video timelapser, which have no heartbeat. A block naming one of those two parses without error and has no effect. |
 | **Read-only mirror** — *off by default*, service *stubbed* | `orpheus-mirror` publishes a consistent snapshot of the database to another host on demand, so heavy dashboard reads never contend with live writes; `ui.read_from_replica` points a UI at that copy. The CLI works; no service unit ships, so running it on a schedule is your own supervisor's or cron's job and `mirror.enabled` only gates a future one. Tracked as *Read-only mirror host: serving stack + public portal*. |
 | **Public projection** — *off by default* | `public.enabled` exposes a privacy-preserving view: time bucketed to the day, location as a site label, never a coordinate. |
@@ -105,7 +110,13 @@ JetStream.
    `max_gb` replaced them. `detections_days` is still not applied to database rows.
 3. **The first start after upgrading may pause for seconds to minutes** while the
    database builds indexes over existing detections. It logs that it is doing so.
-4. **Everything else is additive.** New configuration keys have defaults, new
+4. **The speaker service changes name.** Installing `orpheus-audio-output`
+   (part of `make update-all`) retires `orpheus-bluetooth-autoconnect`, keeps
+   using its `/etc/orpheus/bluetooth-autoconnect/config.env` until you add
+   `audio_output` to `orpheus.yaml`, and enables lingering for the PulseAudio
+   user. `make -C services/orpheus-audio-output rollback` restores the old
+   service. See [Audio output](operator-manual/audio-output.md#install-update-roll-back).
+5. **Everything else is additive.** New configuration keys have defaults, new
    database columns are additive, and the previous release can still read the
    upgraded database.
 

@@ -27,7 +27,12 @@ from orpheus_common.storage import (
     get_video_path,
     normalize_sensor_id,
 )
-from orpheus_common.utils.time import is_full_day, parse_hhmm, timestamp_in_window
+from orpheus_common.utils.time import (
+    is_full_day,
+    parse_hhmm,
+    timestamp_in_window,
+    to_zone,
+)
 from pydantic import BaseModel, Field
 
 from orpheus_ui.api._date_range import resolve_date_range
@@ -863,6 +868,12 @@ def _row_intervals_dump(row: Any) -> Optional[List[Dict[str, Any]]]:
     ]
 
 
+def _local_day(timestamp: str, tz: Optional[str]) -> str:
+    """The viewer's calendar date for a stored UTC timestamp, so a per-day chart
+    buckets in the same zone as the hour-of-day chart and the date filter."""
+    return to_zone(datetime.fromisoformat(timestamp), tz).date().isoformat()
+
+
 @router.get("/data/birds/history")
 def get_bird_history(
     days: Optional[int] = Query(
@@ -893,7 +904,7 @@ def get_bird_history(
       species: comma-separated species codes/common names to keep (case-insensitive).
       start_time, end_time: HH:MM time-of-day window (interpreted in `tz`).
         When start > end the window wraps midnight.
-      tz: IANA timezone name (e.g. "America/Los_Angeles") for interpreting start_time/end_time.
+      tz: IANA timezone for calendar dates and time-of-day filters.
       page, page_size: when both provided, return the given 1-indexed slice instead of
         the legacy 2000-row cap; response adds page/page_size/total_pages.
 
@@ -903,7 +914,7 @@ def get_bird_history(
     try:
         db = get_detection_db()
 
-        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7)
+        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7, tz=tz)
 
         species_allow: Optional[set] = None
         if species:
@@ -978,7 +989,7 @@ def get_bird_history(
                 ):
                     continue
 
-            hourly_counts[ts.hour] += 1
+            hourly_counts[to_zone(ts, tz).hour] += 1
             species_counts[display_name] += 1
 
             context = _row_context_dump(row)
@@ -1016,7 +1027,7 @@ def get_bird_history(
         # Daily activity: count per calendar date (for trend-over-time chart)
         daily_counts: Dict[str, int] = defaultdict(int)
         for r in all_results:
-            daily_counts[r["timestamp"][:10]] += 1
+            daily_counts[_local_day(r["timestamp"], tz)] += 1
         daily_activity = [
             {"date": d, "count": daily_counts[d]} for d in sorted(daily_counts.keys())
         ]
@@ -1121,7 +1132,7 @@ def get_audio_events_history(
         produces the same encoding. ``"Dog"`` alone (no separator)
         also works because ``"Dog".split("|") == ["Dog"]``.
       start_time, end_time: HH:MM time-of-day window (interpreted in `tz`).
-      tz: IANA timezone name for interpreting start_time/end_time.
+      tz: IANA timezone for calendar dates and time-of-day filters.
       page, page_size: when both provided, return the given 1-indexed slice
         instead of the legacy 2000-row cap; response adds page/page_size/
         total_pages.
@@ -1133,7 +1144,7 @@ def get_audio_events_history(
     try:
         db = get_detection_db()
 
-        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7)
+        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7, tz=tz)
 
         labels_allow: Optional[set] = None
         if labels:
@@ -1200,7 +1211,7 @@ def get_audio_events_history(
                 ):
                     continue
 
-            hourly_counts[ts.hour] += 1
+            hourly_counts[to_zone(ts, tz).hour] += 1
             label_counts[display_name] += 1
 
             context = _row_context_dump(row)
@@ -1229,7 +1240,7 @@ def get_audio_events_history(
 
         daily_counts: Dict[str, int] = defaultdict(int)
         for r in all_results:
-            daily_counts[r["timestamp"][:10]] += 1
+            daily_counts[_local_day(r["timestamp"], tz)] += 1
         daily_activity = [
             {"date": d, "count": daily_counts[d]} for d in sorted(daily_counts.keys())
         ]
@@ -1304,6 +1315,8 @@ def get_audio_events_bird_correlation(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     user: User = Depends(current_active_user),
+    *,
+    tz: Optional[str] = None,
 ):
     """Bird-detection parity dashboard for the audio-events agent.
 
@@ -1322,7 +1335,7 @@ def get_audio_events_bird_correlation(
     try:
         db = get_detection_db()
 
-        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7)
+        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7, tz=tz)
 
         # Pull all three signal streams in the window (raw rows — this
         # endpoint reads plain columns only, no JSON sidecars at all).
@@ -1404,7 +1417,7 @@ def get_audio_events_bird_correlation(
         for evt in audio_motion:
             src = evt["event_id"]
             evt_ts = _row_ts(evt)
-            day = evt_ts.date().isoformat()
+            day = to_zone(evt_ts, tz).date().isoformat()
             bucket = daily[day]
             bucket["audio_motion_count"] += 1
 
@@ -1508,7 +1521,7 @@ def get_crow_stats(
       call_types: comma-separated call_type values to keep (case-insensitive).
       start_time, end_time: HH:MM time-of-day window (interpreted in `tz`).
         When start > end the window wraps midnight.
-      tz: IANA timezone name for interpreting start_time/end_time.
+      tz: IANA timezone for calendar dates and time-of-day filters.
       page, page_size: when both provided, return the given 1-indexed slice instead of
         the legacy 2000-row cap; response adds page/page_size/total_pages.
 
@@ -1517,7 +1530,7 @@ def get_crow_stats(
     try:
         db = get_detection_db()
 
-        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7)
+        start_dt, end_dt = resolve_date_range(days, start_date, end_date, default_days=7, tz=tz)
 
         call_types_allow: Optional[set] = None
         if call_types:
@@ -1572,9 +1585,9 @@ def get_crow_stats(
             ):
                 continue
 
-            hour = ts.hour
+            hour = to_zone(ts, tz).hour
             hourly_counts[hour] += 1
-            daily_counts[ts.date().isoformat()] += 1
+            daily_counts[to_zone(ts, tz).date().isoformat()] += 1
 
             age = attributes.get("age", "unknown") if attributes else "unknown"
             age_counts[age] += 1
@@ -1683,6 +1696,10 @@ def get_audio_history(
     ),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    tz: Optional[str] = Query(
+        None,
+        description="IANA timezone the hour-of-day chart buckets in (default UTC).",
+    ),
     user: User = Depends(current_active_user),
 ):
     """Get audio motion detection history from the database."""
@@ -1708,7 +1725,8 @@ def get_audio_history(
         results = []
         for row in rows:
             ts = _row_ts(row)
-            hourly_counts[ts.hour] = hourly_counts.get(ts.hour, 0) + 1
+            _h = to_zone(ts, tz).hour
+            hourly_counts[_h] = hourly_counts.get(_h, 0) + 1
             metadata = _row_metadata(row)
             channel_id = metadata.get("channel_id") or str(row["channel"] or "unknown")
             channel_counts[channel_id] = channel_counts.get(channel_id, 0) + 1
