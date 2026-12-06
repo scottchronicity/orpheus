@@ -58,7 +58,7 @@ Each service/agent has its own Python virtual environment but shares:
 ## Prerequisites
 
 - Ubuntu 20.04+ or Jetson Linux (L4T)
-- Python 3.9.x only — every component pins `requires-python = ">=3.9, <3.10"`, so 3.10 and up are rejected by pip, not merely discouraged
+- Python is component-specific. The root Make defaults to Python 3.9 for existing components; GPS and event-correlator require Python 3.12 or 3.13; the isolated PANNs CUDA worker remains on Python 3.8. See the [operator runtime notes](operator-manual/index.md#component-python-environments).
 - **Node.js 20+ and npm** — needed only for a developer-style `make install`, which
   installs the dashboard frontend's dependencies with the `npm` on your PATH. The per-service
   `make install-service` used below fetches its own Node.js instead. See
@@ -73,6 +73,9 @@ Pulling the models is roughly 1.5 GB. Plan for that on a metered or slow connect
 
 ## Quick Start (Jetson)
 
+Plug in the data drive (with a filesystem: the installer never formats one) and
+the audio interface, and make sure the station has network access. Then:
+
 ```bash
 # Clone the repository
 cd ~
@@ -80,59 +83,22 @@ mkdir -p runtime/orpheus
 cd runtime/orpheus
 git clone https://github.com/scottchronicity/orpheus.git .
 
-# Fetch the ML models (~1.5 GB). Skipping this leaves pointer files behind and
-# every classifier fails to load its model.
-git lfs install
-git lfs pull
-
-# Install in order:
-# 1. Platform library (REQUIRED FIRST)
-cd platform/orpheus-common
-make install-service
-
-# 2. Edit configuration for your deployment
+# Configure for your deployment (site coordinates, cameras)
+sudo install -D -m 0644 config/orpheus.example.yaml /opt/orpheus/config/orpheus.yaml
 sudo nano /opt/orpheus/config/orpheus.yaml
 
-# 3. Messaging backplane (NATS + JetStream by default; BACKPLANE_BROKER=mqtt for mosquitto)
-cd ../../services/orpheus-backplane
-make install    # installs, enables + starts orpheus-backplane
-
-# 4. Web UI
-cd ../orpheus_ui
-make install-service
-sudo systemctl start orpheus-ui
-
-# 5. Audio Motion Detector Agent — captures the clips everything else works on
-cd ../../agents/orpheus-agent-audio-motion
-make install-service
-sudo systemctl start orpheus-agent-audio-motion
-
-# 6. Classifiers + correlator — without these, clips are recorded but never identified
-for agent in orpheus-agent-audio-events orpheus-agent-bird-detection \
-             orpheus-agent-crow-detection orpheus-agent-event-correlator; do
-  cd ../$agent
-  make install-service
-  sudo systemctl start $agent
-done
-
-# 7. Audio playback (optional — lets Orpheus play sound at the site)
-cd ../orpheus-agent-audio-playback
-make install-service
-sudo systemctl start orpheus-agent-audio-playback
-
-# 8. Video Agents (optional, for camera motion + timelapse generation)
-cd ../orpheus-agent-video-motion
-make install-service
-sudo systemctl start orpheus-agent-video-motion
-
-cd ../orpheus-agent-video-snapshotter
-make install-service
-sudo systemctl start orpheus-agent-video-snapshotter
-
-cd ../orpheus-agent-video-timelapser
-make install-service
-sudo systemctl start orpheus-agent-video-timelapser
+# Install everything, then start it
+make services-install
+make services-start
 ```
+
+`make services-install` does the host setup before it installs any unit: the
+OS packages and uv, the data drive in fstab by UUID, the clock guard, data-drive
+recovery, the system log size limit, Python 3.12, the ALSA alias and the models
+from Git LFS, checked against their SHA-256. When hardware or a download needs
+a person, it stops before installing any unit and says what to do. The steps
+are listed in the [Jetson Quick Start](JETSON_QUICKSTART.md#1-install-one-command).
+The step-by-step installation below is for installing components one at a time.
 
 ## Step-by-Step Installation
 
@@ -320,11 +286,8 @@ git pull
 make install-service    # leaves an existing /opt/orpheus/config/orpheus.yaml alone
 ```
 
-Do not use `make update` here. It depends on `force-update-config`, which
-**overwrites the live config** — and which currently cannot run at all, because
-it copies `config/orpheus.yaml` relative to `platform/orpheus-common/`, a path
-that does not exist in the repo. To change the deployed config, edit
-`/opt/orpheus/config/orpheus.yaml` in place and restart the affected units.
+To change the deployed config, edit `/opt/orpheus/config/orpheus.yaml` in place
+and restart the affected units. Nothing in the install path overwrites it.
 
 ### Update Individual Services
 

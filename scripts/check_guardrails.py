@@ -196,12 +196,74 @@ def check_roadmap_counts() -> List[str]:
     return problems
 
 
+# Units whose service reads or writes $ORPHEUS_DATA_ROOT (default /data/orpheus,
+# its own drive on a station). Every agent, plus these two.
+DATA_ROOT_UNITS_EXTRA = (
+    "services/orpheus_ui/systemd/orpheus-ui.service",
+    "platform/orpheus-common/systemd/orpheus-storage-sweep.service",
+)
+
+
+def _data_root_units() -> List[str]:
+    agent_units = REPO.glob("agents/orpheus-agent-*/systemd/*.service")
+    return sorted(str(p.relative_to(REPO)) for p in agent_units) + list(DATA_ROOT_UNITS_EXTRA)
+
+
+def check_data_root_mount_dependency() -> List[str]:
+    """A service that starts before the data drive is mounted writes recordings and a
+    fresh, empty database onto the root filesystem instead, and nothing says so."""
+    problems: List[str] = []
+    for rel in _data_root_units():
+        path = REPO / rel
+        if not path.exists():
+            problems.append(f"{rel}: missing")
+            continue
+        declared = re.search(
+            r"^RequiresMountsFor=(.*\s)?/data/orpheus(\s|$)", path.read_text(), re.M
+        )
+        if not declared:
+            problems.append(f"{rel}: no RequiresMountsFor=/data/orpheus in [Unit]")
+    return problems
+
+
+def check_data_root_time_sync() -> List[str]:
+    """A service that starts before the clock is set stamps recordings, file names and
+    database rows with 1970 after a cold boot (jetson1, 2026-11-21). With
+    systemd-time-wait-sync enabled (deploy/clock/), time-sync.target means NTP has set it."""
+    problems: List[str] = []
+    for rel in _data_root_units():
+        path = REPO / rel
+        if path.exists() and not re.search(
+            r"^After=(.*\s)?time-sync\.target(\s|$)", path.read_text(), re.M
+        ):
+            problems.append(f"{rel}: no After=time-sync.target in [Unit]")
+    return problems
+
+
+def check_data_root_restart() -> List[str]:
+    """When the data drive drops out, systemd stops every service that requires it, and
+    nothing starts them when it returns: jetson1 stopped recording after a USB drop
+    (2026-11-22). WantedBy=data-orpheus.mount makes the mount start them again. The
+    sweep is exempt: its timer starts it."""
+    problems: List[str] = []
+    for rel in _data_root_units():
+        path = REPO / rel
+        if path.name == "orpheus-storage-sweep.service" or not path.exists():
+            continue
+        if not re.search(r"^WantedBy=(.*\s)?data-orpheus\.mount(\s|$)", path.read_text(), re.M):
+            problems.append(f"{rel}: no WantedBy=data-orpheus.mount in [Install]")
+    return problems
+
+
 CHECKS: Tuple[Tuple[str, Callable[[], List[str]]], ...] = (
     ("agent wiring (#5)", check_agent_wiring),
     ("manifest catalog (#5)", check_manifest_catalog),
     ("docs-site nav (#12)", check_docs_nav),
     ("non-negotiable count (#11)", check_nonnegotiable_count),
     ("roadmap counts (#12)", check_roadmap_counts),
+    ("data-drive mount dependency", check_data_root_mount_dependency),
+    ("data-root services wait for the clock", check_data_root_time_sync),
+    ("data-root services restart with the drive", check_data_root_restart),
 )
 
 

@@ -13,18 +13,24 @@ cd ~ && mkdir -p runtime/orpheus
 cd runtime/orpheus
 git clone https://github.com/scottchronicity/orpheus.git .
 
-# 2. Install platform library (REQUIRED FIRST)
-cd platform/orpheus-common
-make install-service
-
-# 3. Configure for your deployment
+# 2. Configure for your deployment (site coordinates, cameras)
+sudo install -D -m 0644 config/orpheus.example.yaml /opt/orpheus/config/orpheus.yaml
 sudo nano /opt/orpheus/config/orpheus.yaml
 
-# 4. Install and start everything else
-cd ~/runtime/orpheus
-make services-install    # every component, including the classifiers and correlator
+# 3. Install everything, then start it
+make services-install    # the host setup, then every component
 make services-start
 ```
+
+`make services-install` sets up the host before it installs any unit: the OS
+packages and a pinned uv, the data drive (found, added to `/etc/fstab` by UUID,
+mounted and verified; it never formats one), the clock guard, data-drive
+recovery, a 500 MB size limit on Ubuntu's system log rotation, Python 3.12, the
+`orpheus_umc` ALSA alias and the models (from Git LFS, checked against their
+SHA-256). What it needs from you is physical: the data drive with a filesystem
+and the audio interface plugged in, and network access. When one is missing it
+stops before installing any unit and says what to do. The steps are listed in
+the [Jetson quick start](JETSON_QUICKSTART.md#1-install-one-command).
 
 Install the whole set. Audio-motion without `audio-events`, `bird-detection`,
 `crow-detection` and `event-correlator` gives you a station that records clips
@@ -201,10 +207,13 @@ All Orpheus services follow these patterns:
 
 ### Time Synchronization
 
-Most services include `After=time-sync.target` so the system clock is synchronized
-before they start. Three units do not yet: `orpheus-agent-video-snapshotter`,
-`orpheus-agent-video-timelapser`, and `orpheus-bluetooth-autoconnect`. Ordering
-against the clock prevents:
+Every service that reads or writes the data root includes `After=time-sync.target`
+(`make guardrails` enforces it). The ordering only waits for a real clock when
+`systemd-time-wait-sync` is enabled, which `make install-clock-guard` does
+(bounded at 300 s, and on a Jetson it also stops NVIDIA's `nvrtc-sync-boot` from
+setting the clock back to 1970; see the operator manual, "The clock at boot").
+Without it, `time-sync.target` is reached as soon as timesyncd starts. Ordering
+against a synchronized clock prevents:
 
 - Log timestamps showing Unix epoch (1970)
 - Incorrect timestamps in recorded events

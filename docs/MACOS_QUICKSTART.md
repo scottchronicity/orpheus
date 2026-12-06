@@ -30,7 +30,13 @@ For full development guidelines, see [CONTRIBUTING.md](contributing.md) and [AGE
 uv python install 3.9.5
 ```
 
-That's it. uv downloads a standalone CPython 3.9.5 build and manages it for you. The repo's `.python-version` file tells uv (and the Makefiles) which version to use.
+That's it. uv downloads a standalone CPython 3.9.5 build and manages it for you.
+The root `.python-version` provides the default for components that use the
+repository runtime; individual component Makefiles may select a different version.
+
+GPS and the event correlator use Python 3.12 or 3.13 in their own Make-managed
+environments; those targets provision the component runtime independently. See
+the [operator runtime notes](operator-manual/index.md#component-python-environments).
 
 Verify:
 
@@ -131,7 +137,7 @@ Everything else — cameras, the event bus, retention, dashboard, bird detection
 
 The video agents connect to cameras over **RTSP**. They do **not** use the Mac's built-in camera — you need network-accessible RTSP cameras (like the Amcrest IP5M-B1186EW cameras used in production).
 
-The config ships with 4 cameras pre-configured (`orpheus-eye-1` through `orpheus-eye-4`) using credentials `orpheus` / `orpheus-station-2025`.
+The config ships with 4 cameras pre-configured (`orpheus-eye-1` through `orpheus-eye-4`) with the RTSP user `orpheus` and a placeholder password: set your cameras' password as `cameras.auth.password`, or better as `ORPHEUS_CAMERAS__AUTH__PASSWORD` in `/opt/orpheus/config/.env`.
 
 If you **don't** have access to RTSP cameras, the video agents will start but remain idle. Everything else (audio detection, bird/crow classification, event correlation, the UI) works without them.
 
@@ -209,7 +215,9 @@ make dev-restart SVC=bird-detection   # Restart just bird-detection
    - Audio motion events appearing in the UI
    - BirdNET species identifications for detected calls
 
-> **Note:** CPU inference is slower than GPU. On a MacBook Pro M-series, expect BirdNET results in 2–5 seconds per clip. On Intel Macs, up to 10 seconds.
+> **Note:** BirdNET uses the best supported ONNX Runtime provider installed in
+> its own environment. CoreML may be selected on Apple hardware when the
+> installed runtime exposes it; otherwise inference uses CPU.
 
 ---
 
@@ -217,7 +225,7 @@ make dev-restart SVC=bird-detection   # Restart just bird-detection
 
 | Limitation | Impact | Workaround |
 | --- | --- | --- |
-| No GPU acceleration | Only affects the two torch models; BirdNET is CPU everywhere | Acceptable for demo/development |
+| BirdNET uses CPU | The installed ONNX Runtime build exposes no supported accelerator | Configure `bird_detection.execution_provider` and install a compatible runtime in the BirdNET agent environment |
 | Video agents require RTSP cameras | Won't use your Mac's webcam | Cameras use credentials from `config/orpheus.example.yaml` or ignore the failures |
 | No Bluetooth | No speaker auto-connect | Set `ORPHEUS_AUDIO__PLAYBACK_COMMAND=afplay` in `config/.env.orpheus` to use the macOS built-in player |
 | Crow detection requires AVES model | Agent skipped if model not downloaded | `git lfs pull` — both files ship in `artifacts/models/` and `dev-stack` symlinks them into place on first run |

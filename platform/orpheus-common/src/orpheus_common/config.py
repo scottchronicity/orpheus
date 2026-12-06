@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -418,7 +419,7 @@ class AudioChannel:
             raise ConfigError("audio.channels[].id must be an integer")
 
         name = str(data["name"])
-        enabled = data.get("enabled", True)
+        enabled = _as_bool(data.get("enabled", True))
         if not isinstance(enabled, bool):
             raise ConfigError("audio.channels[].enabled must be a boolean")
 
@@ -852,7 +853,7 @@ class Camera:
         if not host:
             raise ConfigError(f"cameras.{name}.host is required")
 
-        enabled = data.get("enabled", True)
+        enabled = _as_bool(data.get("enabled", True))
         if not isinstance(enabled, bool):
             raise ConfigError(f"cameras.{name}.enabled must be a boolean")
 
@@ -1156,18 +1157,24 @@ class DetectionConfig:
         )
 
 
+# The fallback for a config with no ``dashboard.services``. It must list the same
+# units, in the same order, as ``config/orpheus.example.yaml`` (the canonical
+# inventory); a test fails when the two drift apart.
 DEFAULT_DASHBOARD_SERVICES = [
     "orpheus-backplane",
     "orpheus-ui",                          # FastAPI/React backend
     "orpheus-agent-audio-motion",
     "orpheus-agent-audio-playback",
     "orpheus-agent-audio-events",          # PANNs SED (cross-classifier-identity)
+    "orpheus-agent-video-motion",
     "orpheus-agent-bird-detection",
     "orpheus-agent-crow-detection",
-    "orpheus-agent-event-correlator",      # Layer 2/3 correlator + auto-discovery
-    "orpheus-agent-video-motion",
+    "orpheus-audio-output",                # output device + audio server manager
     "orpheus-agent-video-snapshotter",
     "orpheus-agent-video-timelapser",
+    "orpheus-agent-event-correlator",      # Layer 2/3 correlator + auto-discovery
+    # orpheus-kiosk is optional (not part of services-install): list it in
+    # dashboard.services on a host that runs it.
 ]
 
 
@@ -1504,12 +1511,22 @@ def _strip_outer_quotes(value: str) -> str:
     return stripped
 
 
+def _as_bool(value: Any) -> Any:
+    """0/1 (an environment override reads digits as numbers) as False/True;
+    anything else unchanged, for the caller's own type check."""
+    if isinstance(value, int) and not isinstance(value, bool) and value in (0, 1):
+        return bool(value)
+    return value
+
+
 def _parse_env_value(value: str) -> Any:
     stripped = value.strip()
     lowered = stripped.lower()
-    if lowered in {"true", "yes", "1", "on"}:
+    # Digits stay numbers: "1" for an integer setting (max_pending_clips=1) must
+    # not arrive as True. Boolean settings accept 0/1 through _as_bool.
+    if lowered in {"true", "yes", "on"}:
         return True
-    if lowered in {"false", "no", "0", "off"}:
+    if lowered in {"false", "no", "off"}:
         return False
 
     try:
@@ -1776,14 +1793,19 @@ class CorollaryDischargeConfig:
     # early (the what's-new tour lists it); rollback is the flag.
     enabled: bool = False
     buffer_seconds: float = 2.0
+    max_playback_seconds: float = 300.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CorollaryDischargeConfig:
         if not data:
             return cls()
+        max_playback_seconds = float(data.get("max_playback_seconds", 300.0))
+        if not math.isfinite(max_playback_seconds) or max_playback_seconds <= 0:
+            raise ValueError("corollary_discharge.max_playback_seconds must be finite and > 0")
         return cls(
             enabled=bool(data.get("enabled", False)),
             buffer_seconds=float(data.get("buffer_seconds", 2.0)),
+            max_playback_seconds=max_playback_seconds,
         )
 
 

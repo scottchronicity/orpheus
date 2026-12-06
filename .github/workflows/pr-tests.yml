@@ -17,6 +17,7 @@ env:
   COVERAGE_THRESHOLD_COMMON: '78'
   COVERAGE_THRESHOLD_UI: '70'
   COVERAGE_THRESHOLD_GPS: '70'
+  COVERAGE_THRESHOLD_AUDIO_OUTPUT: '70'
   COVERAGE_THRESHOLD_AUDIO_MOTION: '72'
   COVERAGE_THRESHOLD_AUDIO_PLAYBACK: '70'
   COVERAGE_THRESHOLD_AUDIO_EVENTS: '70'
@@ -34,7 +35,7 @@ jobs:
   # This job is in ci-complete's needs, so a red guardrail actually blocks merge.
   guardrails:
     name: Contributor Guardrails
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -57,11 +58,12 @@ jobs:
   # Detect which components have changed to optimize test execution
   changes:
     name: Detect Changed Paths
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       common: ${{ steps.filter.outputs.common }}
       ui: ${{ steps.filter.outputs.ui }}
       gps: ${{ steps.filter.outputs.gps }}
+      audio-output: ${{ steps.filter.outputs.audio-output }}
       audio-motion: ${{ steps.filter.outputs.audio-motion }}
       audio-playback: ${{ steps.filter.outputs.audio-playback }}
       audio-events: ${{ steps.filter.outputs.audio-events }}
@@ -91,12 +93,16 @@ jobs:
               - 'services/orpheus_ui/**'
             gps:
               - 'services/orpheus-gps/**'
+            audio-output:
+              - 'services/orpheus-audio-output/**'
             audio-motion:
               - 'agents/orpheus-agent-audio-motion/**'
             audio-playback:
               - 'agents/orpheus-agent-audio-playback/**'
             audio-events:
               - 'agents/orpheus-agent-audio-events/**'
+              - 'platform/orpheus-inference/**'
+              - 'workers/orpheus-worker-panns/**'
             video-motion:
               - 'agents/orpheus-agent-video-motion/**'
             video-snapshotter:
@@ -109,6 +115,10 @@ jobs:
               - 'agents/orpheus-agent-crow-detection/**'
             event-correlator:
               - 'agents/orpheus-agent-event-correlator/**'
+              # Its e2e/BDD tests import the playback agent's source (PYTHONPATH).
+              - 'agents/orpheus-agent-audio-playback/**'
+              - 'docker-compose.dev.yml'
+              - 'docker/Dockerfile.agent'
               # The repo-level BDD suites + generated failure matrix run from the
               # correlator's venv inside its CI job, so they gate on its filter.
               - 'tests/bdd/**'
@@ -118,6 +128,7 @@ jobs:
             shell-scripts:
               - 'scripts/**'
               - 'tests/bats/**'
+              - 'services/orpheus-audio-output/systemd/**'
               - 'Makefile'
             workflow:
               - '.github/workflows/**'
@@ -136,13 +147,14 @@ jobs:
 
   check-dependencies:
     name: Check Dependency Consistency
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     # Run if any component changed, or workflow/root config changed
     if: |
       needs.changes.outputs.common == 'true' ||
       needs.changes.outputs.ui == 'true' ||
       needs.changes.outputs.gps == 'true' ||
+      needs.changes.outputs.audio-output == 'true' ||
       needs.changes.outputs.audio-motion == 'true' ||
       needs.changes.outputs.audio-playback == 'true' ||
       needs.changes.outputs.audio-events == 'true' ||
@@ -170,7 +182,7 @@ jobs:
 
   test-orpheus-common:
     name: Test orpheus-common
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if common changed, or workflow/root config changed
     if: |
@@ -217,7 +229,7 @@ jobs:
 
   test-orpheus-ui:
     name: Test orpheus_ui
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if ui or common changed, or workflow/root config changed
     if: |
@@ -317,7 +329,7 @@ jobs:
 
   test-orpheus-gps:
     name: Test orpheus-gps
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if gps or common changed, or workflow/root config changed
     if: |
@@ -333,10 +345,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
+      - name: Set up Python 3.12 (GPS runtime)
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: '3.12'
 
       - name: Install dependencies
         run: make install-gps
@@ -363,9 +375,57 @@ jobs:
           name: coverage-orpheus-gps
           path: services/orpheus-gps/coverage.xml
 
+  test-orpheus-audio-output:
+    name: Test orpheus-audio-output
+    runs-on: ubuntu-24.04
+    needs: [changes, check-dependencies]
+    # Run if audio-output or common changed, or workflow/root config changed
+    if: |
+      needs.changes.outputs.common == 'true' ||
+      needs.changes.outputs.audio-output == 'true' ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.root-config == 'true'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: make install-audio-output
+
+      - name: Run linting
+        run: make lint-audio-output
+
+      - name: Run tests with coverage
+        env:
+          COVERAGE_THRESHOLD: ${{ env.COVERAGE_THRESHOLD_AUDIO_OUTPUT }}
+        run: make coverage-audio-output COV_REPORTS="${{ env.COV_REPORTS }}"
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v6
+        with:
+          files: services/orpheus-audio-output/coverage.xml
+          flags: orpheus-audio-output
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN || '' }}
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-orpheus-audio-output
+          path: services/orpheus-audio-output/coverage.xml
+
   test-orpheus-agent-audio-motion:
     name: Test orpheus-agent-audio-motion
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if audio-motion or common changed, or workflow/root config changed
     if: |
@@ -418,7 +478,7 @@ jobs:
 
   test-orpheus-agent-audio-playback:
     name: Test orpheus-agent-audio-playback
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if audio-playback or common changed, or workflow/root config changed
     if: |
@@ -471,7 +531,7 @@ jobs:
 
   test-orpheus-agent-audio-events:
     name: Test orpheus-agent-audio-events
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if audio-events or common changed, or workflow/root config changed.
     if: |
@@ -509,6 +569,9 @@ jobs:
       - name: Run linting
         run: make lint-audio-events
 
+      - name: Check isolated inference infrastructure and worker
+        run: make lint-inference coverage-inference
+
       - name: Run tests with coverage
         env:
           COVERAGE_THRESHOLD: ${{ env.COVERAGE_THRESHOLD_AUDIO_EVENTS }}
@@ -530,7 +593,7 @@ jobs:
 
   test-orpheus-agent-video-motion:
     name: Test orpheus-agent-video-motion
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if video-motion or common changed, or workflow/root config changed
     if: |
@@ -583,7 +646,7 @@ jobs:
 
   test-orpheus-agent-video-snapshotter:
     name: Test orpheus-agent-video-snapshotter
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if video-snapshotter or common changed, or workflow/root config changed
     if: |
@@ -636,7 +699,7 @@ jobs:
 
   test-orpheus-agent-video-timelapser:
     name: Test orpheus-agent-video-timelapser
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if video-timelapser or common changed, or workflow/root config changed
     if: |
@@ -689,7 +752,7 @@ jobs:
 
   test-orpheus-agent-bird-detection:
     name: Test orpheus-agent-bird-detection
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if bird-detection or common changed, or workflow/root config changed
     if: |
@@ -742,7 +805,7 @@ jobs:
 
   test-orpheus-agent-crow-detection:
     name: Test orpheus-agent-crow-detection
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if crow-detection or common changed, or workflow/root config changed
     if: |
@@ -803,7 +866,7 @@ jobs:
 
   test-orpheus-agent-event-correlator:
     name: Test orpheus-agent-event-correlator
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, check-dependencies]
     # Run if event-correlator or common changed, or workflow/root config changed
     if: |
@@ -819,13 +882,16 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
+      - name: Set up Python 3.12 (event-correlator runtime)
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: '3.12'
 
       - name: Install dependencies
         run: make install-event-correlator
+
+      - name: Validate Simulacrum Compose configuration
+        run: make sim-config
 
       - name: Run linting
         run: make lint-event-correlator
@@ -852,6 +918,8 @@ jobs:
           exit 1
 
       - name: Run e2e bus-contract oracle (pytest -m e2e, real broker)
+        env:
+          ORPHEUS_TEST_NATS_URL: nats://127.0.0.1:4222
         run: make -C agents/orpheus-agent-event-correlator test-e2e
 
       # Repo-level end-to-end BDD suites (tests/bdd/) + the generated failure
@@ -878,7 +946,7 @@ jobs:
 
   test-shared-make:
     name: Test Shared Make
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.makefile-includes == 'true' ||
@@ -892,7 +960,7 @@ jobs:
 
   test-bash:
     name: Test Shell Scripts (bats)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: |
       needs.changes.outputs.shell-scripts == 'true' ||
@@ -900,6 +968,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      # scripts/check-dashboard-services.sh reads orpheus.yaml with the
+      # system python3, which needs PyYAML (stations have python3-yaml).
+      # The syslog size-limit installer checks its result with the real
+      # logrotate, as on a station, so the runner needs it too.
+      - name: Install PyYAML for the system python3, and logrotate
+        run: sudo apt-get update && sudo apt-get install -y python3-yaml logrotate
 
       - name: Run bats suites
         run: make test-bash
@@ -909,7 +984,7 @@ jobs:
   # and checks that no jobs failed (allowing skipped jobs to pass)
   docs-build:
     name: Docs Site Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: needs.changes.outputs.docs == 'true'
     steps:
@@ -922,7 +997,7 @@ jobs:
 
   ci-complete:
     name: CI Complete
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - guardrails
       - changes
@@ -930,6 +1005,7 @@ jobs:
       - test-orpheus-common
       - test-orpheus-ui
       - test-orpheus-gps
+      - test-orpheus-audio-output
       - test-orpheus-agent-audio-motion
       - test-orpheus-agent-audio-playback
       - test-orpheus-agent-audio-events

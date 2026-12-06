@@ -119,6 +119,23 @@ else
     fail "rsync --delete removes stale files from deploy"
 fi
 
+# -- Test 6: dependency install failures fail the deploy target --------------
+DEPLOY_ROOT_6="$TMPDIR_BASE/deploy6"
+mkdir -p "$DEPLOY_ROOT_6/src" "$DEPLOY_ROOT_6/venv/bin"
+FIXTURE_6="$(setup_fixture test6 "$DEPLOY_ROOT_6")"
+cat > "$DEPLOY_ROOT_6/venv/bin/python" <<'STUB'
+#!/usr/bin/env bash
+exit 42
+STUB
+chmod +x "$DEPLOY_ROOT_6/venv/bin/python"
+output="$(cd "$FIXTURE_6" && PATH="$FIXTURE_6/bin:$PATH" make deploy 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && echo "$output" | grep -q "package install failed" \
+    && ! echo "$output" | grep -q "✓ Deployed to"; then
+    pass "fails deployment and withholds success when package installation fails"
+else
+    fail "fails deployment and withholds success when package installation fails (rc=$rc)"
+fi
+
 # ---------------------------------------------------------------------------
 echo ""
 echo "Testing make/common_python.mk"
@@ -143,6 +160,33 @@ if echo "$output" | grep -q "SRC_DIR=src" && echo "$output" | grep -q "TEST_DIR=
     pass "common_python.mk provides default SRC_DIR and TEST_DIR"
 else
     fail "common_python.mk provides default SRC_DIR and TEST_DIR"
+fi
+
+# The version gate must honor arbitrary per-component minimums, not only the
+# repository's historical Python 3.9 floor.
+output="$(cd "$FIXTURE_PY" && make check-python-version PYTHON_SYSTEM=python3 PYTHON_REQUIRED_VERSION=3 2>&1)" || true
+if echo "$output" | grep -q "version .* OK (requires 3+)"; then
+    pass "common_python.mk accepts a matching component minimum"
+else
+    fail "common_python.mk accepts a matching component minimum"
+fi
+output="$(cd "$FIXTURE_PY" && make check-python-version PYTHON_SYSTEM=python3 PYTHON_REQUIRED_VERSION=3 PYTHON_MAX_VERSION=3.0 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && echo "$output" | grep -q "Python below 3.0 required"; then
+    pass "common_python.mk rejects an interpreter at or above PYTHON_MAX_VERSION"
+else
+    fail "common_python.mk rejects an interpreter at or above PYTHON_MAX_VERSION (rc=$rc)"
+fi
+output="$(cd "$FIXTURE_PY" && make check-python-version PYTHON_SYSTEM=python3 PYTHON_REQUIRED_VERSION=3 PYTHON_MAX_VERSION=99 2>&1)" || true
+if echo "$output" | grep -q "OK (requires 3+ below 99)"; then
+    pass "common_python.mk accepts an interpreter below PYTHON_MAX_VERSION"
+else
+    fail "common_python.mk accepts an interpreter below PYTHON_MAX_VERSION"
+fi
+output="$(cd "$FIXTURE_PY" && make check-python-version PYTHON_SYSTEM=python3 PYTHON_REQUIRED_VERSION=4.0 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && echo "$output" | grep -q "Python 4.0+ required"; then
+    pass "common_python.mk rejects an interpreter below the component minimum"
+else
+    fail "common_python.mk rejects an interpreter below the component minimum"
 fi
 
 # -- Test 7: variables can be overridden before include ----------------------
@@ -222,6 +266,28 @@ done
 if $all_parse; then
     pass "all 12 component Makefiles parse without errors"
 fi
+
+# -- Test 10: root aggregate tests map per-component venv overrides ----------
+if grep -Fq 'services/orpheus-gps) venv_override="VENV=$(GPS_VENV)"' "$REPO_ROOT/Makefile" \
+    && grep -Fq 'agents/orpheus-agent-event-correlator) venv_override="VENV=$(CORRELATOR_VENV)"' "$REPO_ROOT/Makefile"; then
+    pass "root test-all maps GPS and correlator venv overrides"
+else
+    fail "root test-all maps GPS and correlator venv overrides"
+fi
+
+# -- Python 3.12 components ignore a PYTHON_SYSTEM meant for 3.9 (ADR 0020) ---
+py_var() { make -pn -C "$REPO_ROOT/$1" check-python-version 2>/dev/null | sed -n "s/^PYTHON_SYSTEM := //p" | tail -1; }
+for comp in "services/orpheus-gps GPS_PYTHON" "agents/orpheus-agent-event-correlator CORRELATOR_PYTHON"; do
+    dir=${comp% *}; var=${comp#* }
+    got_env=$(PYTHON_SYSTEM=python3.9 py_var "$dir")
+    got_arg=$(make -pn -C "$REPO_ROOT/$dir" check-python-version PYTHON_SYSTEM=python3.9 2>/dev/null | sed -n "s/^PYTHON_SYSTEM := //p" | tail -1)
+    got_own=$(export "$var=/opt/py313/bin/python3.13" PYTHON_SYSTEM=python3.9; py_var "$dir")
+    if [ "$got_env" = python3.12 ] && [ "$got_arg" = python3.12 ] && [ "$got_own" = /opt/py313/bin/python3.13 ]; then
+        pass "$dir keeps python3.12 under PYTHON_SYSTEM=python3.9 and honours $var"
+    else
+        fail "$dir interpreter: env=$got_env arg=$got_arg $var=$got_own"
+    fi
+done
 
 # -- Test 10: all component Makefiles have deploy target ---------------------
 all_have_deploy=true

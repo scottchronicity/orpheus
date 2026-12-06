@@ -191,6 +191,9 @@ class TestSystemAPI:
 
         mock_result = MagicMock()
         mock_result.returncode = 0
+        mock_result.stdout = (
+            "Id=orpheus-ui.service\nLoadState=loaded\nActiveState=active\nSubState=running\n"
+        )
 
         with patch("shutil.which", return_value="/bin/systemctl"):
             with patch("subprocess.run", return_value=mock_result) as _:
@@ -198,6 +201,7 @@ class TestSystemAPI:
                     result = get_services_status(user=mock_user)
                     assert len(result.services) == 1
                     assert result.services[0].status == "running"
+                    assert result.services[0].reason == ""
 
     def test_get_services_status_timeout(self):
         """Test services status handles timeout."""
@@ -1142,6 +1146,18 @@ class TestCamerasAPI:
             assert result.media_type == "image/jpeg"
 
 
+def _sql_paged_db(db, rows):
+    """Model the database's paging contract: ``get_entities(limit, offset)``
+    returns that slice and ``count_entities`` the range total, as SQL does
+    (the API pages in SQL rather than slicing a materialised list)."""
+
+    def get_entities(*, limit=500, offset=0, **_kwargs):
+        return rows[offset : offset + limit]
+
+    db.get_entities.side_effect = get_entities
+    db.count_entities.return_value = len(rows)
+
+
 class TestEntitiesAPI:
     """Tests for entities API endpoints.
 
@@ -1214,7 +1230,7 @@ class TestEntitiesAPI:
         from orpheus_ui.auth.models import User
 
         sample_entities = [self._make_entity(f"entity-{i:03d}") for i in range(50)]
-        mock_get_db.return_value.get_entities.return_value = sample_entities
+        _sql_paged_db(mock_get_db.return_value, sample_entities)
 
         mock_user = MagicMock(spec=User)
         result = get_entities(
@@ -1241,7 +1257,7 @@ class TestEntitiesAPI:
         from orpheus_ui.auth.models import User
 
         sample_entities = [self._make_entity(f"entity-{i:03d}") for i in range(50)]
-        mock_get_db.return_value.get_entities.return_value = sample_entities
+        _sql_paged_db(mock_get_db.return_value, sample_entities)
 
         mock_user = MagicMock(spec=User)
         result = get_entities(
@@ -1269,7 +1285,7 @@ class TestEntitiesAPI:
 
         # 3000 entities — beyond the legacy 2000 cap.
         sample_entities = [self._make_entity(f"entity-{i:04d}") for i in range(3000)]
-        mock_get_db.return_value.get_entities.return_value = sample_entities
+        _sql_paged_db(mock_get_db.return_value, sample_entities)
 
         mock_user = MagicMock(spec=User)
         result = get_entities(
@@ -4524,3 +4540,18 @@ class TestEntityStatsScatterSampling:
         )
         assert result["total_count"] == 42
         assert len(result["scatter_sample"]) == 42
+
+
+class TestLocalDayBuckets:
+    """Per-day charts bucket in the viewer's zone, like the hour-of-day chart."""
+
+    def test_late_evening_utc_is_the_previous_local_day(self):
+        from orpheus_ui.api.diagnostics import _local_day
+
+        # 02:30 UTC on the 16th is 21:30 on the 15th in New York.
+        assert _local_day("2026-11-16T02:30:00+00:00", "America/New_York") == "2026-11-15"
+
+    def test_without_a_zone_the_utc_date_is_kept(self):
+        from orpheus_ui.api.diagnostics import _local_day
+
+        assert _local_day("2026-11-16T02:30:00+00:00", None) == "2026-11-16"

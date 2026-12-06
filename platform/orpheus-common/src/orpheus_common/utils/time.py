@@ -5,7 +5,7 @@ Provides standardized timestamp formatting and parsing for use across
 services and agents.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
 try:
@@ -195,6 +195,143 @@ def is_full_day(start_hhmm: Tuple[int, int], end_hhmm: Tuple[int, int]) -> bool:
     narrowed the time window.
     """
     return start_hhmm == (0, 0) and end_hhmm == (23, 59)
+
+
+def to_zone(ts: datetime, tz_name: Optional[str] = None) -> datetime:
+    """``ts`` converted into ``tz_name``; unchanged if the zone is missing or bad.
+
+    The companion to :func:`timestamp_in_window` for the aggregate side: a chart
+    that groups by hour or day must bucket in the SAME zone the window filter
+    used, or an evening-local selection lands on a different hour than the one
+    the viewer asked for.
+    """
+    if not tz_name or ZoneInfo is None:
+        return ts
+    try:
+        return ts.astimezone(ZoneInfo(tz_name))
+    except Exception:
+        return ts
+
+
+# Earliest instant the DST search covers when a caller gives no range start.
+_TZ_SEARCH_FROM = datetime(2015, 1, 1, tzinfo=timezone.utc)
+
+
+def _as_utc(value: object) -> Optional[datetime]:
+    """``value`` (datetime or ISO string, naive meaning UTC) in UTC, or None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _offset_minutes(zone: "ZoneInfo", instant: datetime) -> int:
+    offset = instant.astimezone(zone).utcoffset()
+    return int(offset.total_seconds() // 60) if offset is not None else 0
+
+
+def sqlite_tz_modifier(
+    column: str,
+    tz_name: Optional[str] = None,
+    range_start: object = None,
+    range_end: object = None,
+) -> Tuple[Optional[str], list]:
+    """A SQLite ``strftime()`` modifier expression shifting UTC-stored ``column``
+    into ``tz_name``, with its params; ``(None, [])`` for UTC or an unknown zone.
+
+    The offset is the one in effect at each row's own instant: the expression is
+    a ``CASE`` over the zone's UTC-offset changes (DST) between ``range_start``
+    and ``range_end`` (datetimes or ISO strings; defaults 2015 and now), so a
+    window or bucket over a range that crosses a DST change, or a past season
+    viewed in another, matches :func:`timestamp_in_window` row for row.
+    ``column`` is interpolated and must be a trusted identifier.
+    """
+    if not tz_name or tz_name.upper() == "UTC" or ZoneInfo is None:
+        return None, []
+    try:
+        zone = ZoneInfo(tz_name)
+    except Exception:
+        return None, []
+    lo = (_as_utc(range_start) or _TZ_SEARCH_FROM) - timedelta(days=1)
+    hi = (_as_utc(range_end) or datetime.now(timezone.utc)) + timedelta(days=1)
+    first = _offset_minutes(zone, lo)
+    changes: list = []  # (first UTC instant of the new offset, new offset)
+    current, t = first, lo
+    while t < hi:
+        nxt = min(t + timedelta(days=1), hi)
+        after = _offset_minutes(zone, nxt)
+        if after != current:
+            a, b = t, nxt  # offset at a is `current`, at b is `after`
+            while b - a > timedelta(seconds=1):
+                mid = a + (b - a) / 2
+                if _offset_minutes(zone, mid) == current:
+                    a = mid
+                else:
+                    b = mid
+            changes.append((b, after))
+            current = after
+        t = nxt
+    if not changes:
+        return "?", [f"{first} minutes"]
+    sql, params, offset = "CASE", [], first
+    for instant, after in changes:
+        # Offsets change on whole seconds, so truncating to the second gives
+        # the exact boundary; stored timestamps compare as ISO strings.
+        sql += f" WHEN {column} < ? THEN ?"
+        params += [instant.strftime("%Y-%m-%dT%H:%M:%S"), f"{offset} minutes"]
+        offset = after
+    params.append(f"{offset} minutes")
+    return sql + " ELSE ? END", params
+
+
+def sqlite_time_window_sql(
+    column: str,
+    start_hhmm: Tuple[int, int],
+    end_hhmm: Tuple[int, int],
+    tz_name: Optional[str] = None,
+    range_start: object = None,
+    range_end: object = None,
+) -> Tuple[str, list]:
+    """SQL predicate + params restricting ``column`` to an HH:MM window in ``tz_name``.
+
+    The SQL counterpart of :func:`timestamp_in_window`, with the same semantics
+    including the midnight wrap (``start > end`` keeps the evening of each day
+    plus the early morning of the next). Returns ``("", [])`` for a full day, so
+    a caller can append unconditionally.
+
+    This exists because filtering in Python meant LOADING the range to filter it:
+    a 30-day page with an hour-long window built every row in the range as an
+    object and then threw almost all of them away (~45s). In SQL the window is
+    just part of the WHERE, so the database returns the page directly.
+
+    ``column`` is interpolated into the SQL and must be a trusted identifier
+    supplied by the caller, never user input.
+    """
+    if is_full_day(start_hhmm, end_hhmm):
+        return "", []
+    modifier, mparams = sqlite_tz_modifier(column, tz_name, range_start, range_end)
+    expr = (
+        f"strftime('%H:%M', {column}, {modifier})" if modifier else f"strftime('%H:%M', {column})"
+    )
+    start_str = f"{start_hhmm[0]:02d}:{start_hhmm[1]:02d}"
+    end_str = f"{end_hhmm[0]:02d}:{end_hhmm[1]:02d}"
+    params: list = []
+    if start_hhmm <= end_hhmm:
+        # Params in placeholder order: the modifier sits inside the expression.
+        params.extend(mparams)
+        params.extend([start_str, end_str])
+        return f"({expr} BETWEEN ? AND ?)", params
+    # Wrapping window: the expression appears twice, so its modifier does too.
+    if modifier:
+        params.extend([*mparams, start_str, *mparams, end_str])
+    else:
+        params.extend([start_str, end_str])
+    return f"({expr} >= ? OR {expr} <= ?)", params
 
 
 def timestamp_in_window(

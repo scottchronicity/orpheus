@@ -11,32 +11,37 @@
 #   make clean          - Remove build artifacts
 
 .PHONY: help install test coverage-all lint format clean mbake venv-all \
-	install-common install-ui install-gps install-audio-motion install-audio-playback install-audio-events install-video-motion install-video-snapshotter install-video-timelapser install-bird-detection install-crow-detection install-event-correlator install-backplane install-bluetooth \
-	test-common test-ui test-gps test-audio-motion test-audio-playback test-audio-events test-video-motion test-video-snapshotter test-video-timelapser test-bird-detection test-crow-detection test-event-correlator \
-	coverage-common coverage-ui coverage-gps coverage-audio-motion coverage-audio-playback coverage-audio-events coverage-video-motion coverage-video-snapshotter coverage-video-timelapser coverage-bird-detection coverage-crow-detection coverage-event-correlator \
-	lint-common lint-ui lint-gps lint-audio-motion lint-audio-playback lint-audio-events lint-video-motion lint-video-snapshotter lint-video-timelapser lint-bird-detection lint-crow-detection lint-event-correlator lint-backplane \
-	format-common format-ui format-gps format-audio-motion format-audio-playback format-audio-events format-video-motion format-video-snapshotter format-video-timelapser format-bird-detection format-crow-detection format-event-correlator format-backplane \
-	clean-common clean-ui clean-gps clean-audio-motion clean-audio-playback clean-audio-events clean-video-motion clean-video-snapshotter clean-video-timelapser clean-bird-detection clean-crow-detection clean-event-correlator clean-backplane clean-bluetooth \
+	install-common install-ui install-gps install-audio-motion install-audio-playback install-audio-events install-video-motion install-video-snapshotter install-video-timelapser install-bird-detection install-crow-detection install-event-correlator install-backplane install-audio-output \
+	test-common test-ui test-gps test-audio-output test-audio-motion test-audio-playback test-audio-events test-video-motion test-video-snapshotter test-video-timelapser test-bird-detection test-crow-detection test-event-correlator \
+	coverage-common coverage-ui coverage-gps coverage-audio-output coverage-audio-motion coverage-audio-playback coverage-audio-events coverage-video-motion coverage-video-snapshotter coverage-video-timelapser coverage-bird-detection coverage-crow-detection coverage-event-correlator \
+	lint-common lint-ui lint-gps lint-audio-output lint-audio-motion lint-audio-playback lint-audio-events lint-video-motion lint-video-snapshotter lint-video-timelapser lint-bird-detection lint-crow-detection lint-event-correlator lint-backplane \
+	format-common format-ui format-gps format-audio-output format-audio-motion format-audio-playback format-audio-events format-video-motion format-video-snapshotter format-video-timelapser format-bird-detection format-crow-detection format-event-correlator format-backplane \
+	clean-common clean-ui clean-gps clean-audio-motion clean-audio-playback clean-audio-events clean-video-motion clean-video-snapshotter clean-video-timelapser clean-bird-detection clean-crow-detection clean-event-correlator clean-backplane clean-audio-output \
 	services-install services-start services-stop services-restart \
-	install-host install-backbone install-log-bounds upsert-backbone-env check-installable \
+	install-host install-backbone install-log-bounds install-syslog-maxsize install-host-packages install-data-drive install-audio-alias install-models install-clock-guard install-data-root-recovery upsert-backbone-env check-installable \
 	update-services \
-	sim-up sim-down sim-logs sim-status sim-fleet-up sim-validate \
+	sim-up sim-down sim-logs sim-status sim-fleet-up sim-config sim-validate \
 	sim-distributed-up sim-distributed-validate sim-distributed-down \
 	docs-build docs-serve docs-preview docs-pages \
 	status-all update-all logs-all test-all deploy-all check-models download-models run-ui verify-deploy \
 	backfill-root-event-ids backfill-root-event-ids-dry-run \
 	backfill-entity-types backfill-entity-types-dry-run test-bdd test-bash sim-matrix-ci reconcile manifests guardrails \
 	storage-report storage-sweep \
-	show-deployed \
+	show-deployed match-deployed backup-databases verify-backup provision-python \
 	dev-stack dev-stop dev-restart dev-status dev-logs
 
 # Python projects in the monorepo
-PYTHON_PROJECTS = platform/orpheus-common services/orpheus_ui services/orpheus-gps agents/orpheus-agent-audio-motion agents/orpheus-agent-audio-playback agents/orpheus-agent-audio-events agents/orpheus-agent-video-motion agents/orpheus-agent-video-snapshotter agents/orpheus-agent-video-timelapser agents/orpheus-agent-bird-detection agents/orpheus-agent-crow-detection agents/orpheus-agent-event-correlator
+PYTHON_PROJECTS = platform/orpheus-common services/orpheus_ui services/orpheus-gps services/orpheus-audio-output agents/orpheus-agent-audio-motion agents/orpheus-agent-audio-playback agents/orpheus-agent-audio-events agents/orpheus-agent-video-motion agents/orpheus-agent-video-snapshotter agents/orpheus-agent-video-timelapser agents/orpheus-agent-bird-detection agents/orpheus-agent-crow-detection agents/orpheus-agent-event-correlator
 # All projects (including non-Python)
 ALL_PROJECTS = $(PYTHON_PROJECTS) services/orpheus-backplane
 
 # Default Python system interpreter (can be overridden via env or .env)
 PYTHON_SYSTEM ?= python3.9
+
+# The GPS component can use a separately named venv when installed with uv.
+# Keep the component's own default unless a laptop chooses another existing env.
+GPS_VENV ?= venv-py312
+CORRELATOR_VENV ?= venv-py312
 
 # Coverage threshold for CI (percentage)
 COVERAGE_THRESHOLD ?= 80
@@ -85,6 +90,9 @@ help:
 	@echo "  make deploy-all         - Full deployment (install + services-install + start)"
 	@echo "  make services-install   - Install system services"
 	@echo "  make install-log-bounds - Opt-in: bound host logs (persistent capped journal, no syslog mirror)"
+	@echo "  make install-syslog-maxsize - Rotate the system logs at 500 MB as well as on Ubuntu's schedule"
+	@echo "  make install-clock-guard - Start Orpheus only on a real clock after a cold boot (next boot)"
+	@echo "  make install-data-root-recovery - Remount the data drive and restart Orpheus when it reconnects"
 	@echo "  make services-start     - Start all services"
 	@echo "  make services-stop      - Stop all services"
 	@echo "  make services-restart   - Restart all services"
@@ -100,6 +108,10 @@ help:
 	@echo "  make test-bash                       - Run bash script tests (bats-core, tests/bats)"
 	@echo "  make update-services    - Update all services (code + restart)"
 	@echo "  make verify-deploy      - Read-only post-upgrade health check (venv imports + systemd units + models)"
+	@echo "  make match-deployed [REV=branch] - Which commit each deployed component is; would deploying REV revert any?"
+	@echo "  make provision-python   - Pinned CPython 3.12.13 at /opt/orpheus/python for GPS + correlator (ARGS=--dry-run)"
+	@echo "  make backup-databases   - Consistent snapshot of every SQLite DB + runtime config (no sqlite3 CLI needed)"
+	@echo "  make verify-backup BACKUP=DIR - Re-check a backup's checksums and integrity before restoring"
 	@echo ""
 	@echo "Storage retention (one component owns every deletion):"
 	@echo "  make storage-report     - What the sweep WOULD delete, deleting nothing"
@@ -115,7 +127,7 @@ help:
 #==============================================================================
 # Install Targets
 #==============================================================================
-install: install-common install-ui install-gps install-audio-motion install-audio-playback install-audio-events install-video-motion install-video-snapshotter install-video-timelapser install-bird-detection install-crow-detection install-event-correlator
+install: install-common install-ui install-gps install-audio-output install-audio-motion install-audio-playback install-audio-events install-video-motion install-video-snapshotter install-video-timelapser install-bird-detection install-crow-detection install-event-correlator
 	@echo "✅ All components installed"
 
 install-common:
@@ -133,6 +145,11 @@ install-gps: install-common
 	@$(MAKE) -C services/orpheus-gps install
 	@echo "✅ orpheus-gps installed"
 
+install-audio-output: install-common
+	@echo "Installing orpheus-audio-output..."
+	@$(MAKE) -C services/orpheus-audio-output install
+	@echo "✅ orpheus-audio-output installed"
+
 install-audio-motion: install-common
 	@echo "Installing orpheus-agent-audio-motion..."
 	@$(MAKE) -C agents/orpheus-agent-audio-motion install
@@ -143,7 +160,7 @@ install-audio-playback: install-common
 	@$(MAKE) -C agents/orpheus-agent-audio-playback install
 	@echo "✅ orpheus-agent-audio-playback installed"
 
-install-audio-events: install-common
+install-audio-events: install-common install-inference
 	@echo "Installing orpheus-agent-audio-events..."
 	@$(MAKE) -C agents/orpheus-agent-audio-events install
 	@echo "✅ orpheus-agent-audio-events installed"
@@ -202,7 +219,7 @@ COMPONENT_DIRS := \
 	common:platform/orpheus-common \
 	ui:services/orpheus_ui \
 	gps:services/orpheus-gps \
-	bluetooth-autoconnect:services/orpheus-bluetooth-autoconnect \
+	audio-output:services/orpheus-audio-output \
 	audio-motion:agents/orpheus-agent-audio-motion \
 	audio-playback:agents/orpheus-agent-audio-playback \
 	audio-events:agents/orpheus-agent-audio-events \
@@ -231,11 +248,14 @@ install-host:
 	@echo "Installing subset on this host: $(COMPONENTS)"
 	@$(MAKE) install-common
 	@for c in $(COMPONENTS); do \
-	  case "$$c" in common|bluetooth-autoconnect) continue;; esac; \
+	  [ "$$c" = common ] && continue; \
 	  $(MAKE) install-$$c || exit $$?; \
 	done
 	@if [ -n "$(BACKBONE)" ]; then $(MAKE) upsert-backbone-env BACKBONE="$(BACKBONE)"; fi
 	@$(MAKE) -C platform/orpheus-common install-service
+	@$(MAKE) install-syslog-maxsize
+	@$(MAKE) install-clock-guard
+	@$(MAKE) install-data-root-recovery
 	@for c in $(COMPONENTS); do \
 	  [ "$$c" = common ] && continue; \
 	  d=$$(echo "$(COMPONENT_DIRS)" | tr ' ' '\n' | sed -n "s/^$$c://p"); \
@@ -258,6 +278,66 @@ install-log-bounds:   ## opt-in: bound this HOST's logs (journald persistent + c
 	@echo "Undo at any time: sudo rm the file and restart systemd-journald."
 	@echo ""
 	@sudo deploy/journald/install-log-bounds.sh
+
+# install-syslog-maxsize: Ubuntu rotates /var/log/syslog and the kernel log by
+#   schedule only. This adds `maxsize 500M` to each block of Ubuntu's own
+#   /etc/logrotate.d/rsyslog, keeping its schedules, and changes nothing if
+#   another rule declares the same logs (logrotate then fails every night).
+#   Nothing is rotated or restarted now. Run by services-install (first, so a
+#   refusal stops it before any unit is installed) and by install-host; not by
+#   the development `install`. A host without the rule carries on. Idempotent.
+#   Checked by verify-deploy. See deploy/logrotate/.
+install-syslog-maxsize:   ## rotate the system logs at 500 MB as well as on Ubuntu's schedule
+	@sudo deploy/logrotate/install-syslog-maxsize.sh
+
+# The rest of a station's host setup, each run by services-install before any
+# unit, each idempotent, each stopping with a precise reason when hardware or a
+# download needs a person. See the scripts' headers.
+#   install-host-packages: python3.9(-venv), python3.8-venv, git-lfs, rsync (apt,
+#     missing ones only) and uv $(ORPHEUS_UV) pinned in its own venv.
+#   install-data-drive: /data/orpheus in fstab by UUID (DATA_DRIVE_UUID=<uuid>
+#     to name the drive), mounted and verified. Never formats or edits a line.
+#   install-audio-alias: the orpheus_umc ALSA alias for the UMC interface
+#     (AUDIO_CARD=<id> to name another card).
+#   install-models: artifacts/models from Git LFS, checked against their
+#     pointers' sha256, copied to $(ORPHEUS_DATA_ROOT)/models and verified.
+ORPHEUS_UV ?= /opt/orpheus/tools/uv/bin/uv
+DATA_DRIVE_UUID ?=
+AUDIO_CARD ?=
+install-host-packages:   ## a station's OS packages and the pinned uv
+	@sudo deploy/host/install-packages.sh
+
+install-data-drive:   ## mount the data drive at /data/orpheus by UUID from fstab
+	@sudo env ORPHEUS_DATA_DRIVE_UUID="$(DATA_DRIVE_UUID)" deploy/storage/install-data-drive.sh "$(ORPHEUS_DATA_ROOT)"
+
+install-audio-alias:   ## the orpheus_umc ALSA alias for the capture interface
+	@sudo env ORPHEUS_AUDIO_CARD="$(AUDIO_CARD)" deploy/audio/install-alsa-alias.sh
+
+install-models:   ## the models from Git LFS onto the data drive, verified
+	@m="$$(mktemp)" && trap 'rm -f "$$m"' EXIT && \
+	  deploy/models/install-models.sh --fetch "$$m" && \
+	  sudo deploy/models/install-models.sh --install "$$m" "$(ORPHEUS_DATA_ROOT)"
+
+# install-clock-guard: Orpheus records timestamps, so it must not start on a
+#   1970 clock. Enables systemd-time-wait-sync (bounded at 300 s) and, on a
+#   Jetson, orders NVIDIA's nvrtc-sync-boot before timesyncd. Next boot only;
+#   nothing is restarted. Run by services-install and install-host; idempotent.
+#   Checked by verify-deploy. See deploy/clock/.
+install-clock-guard:   ## Orpheus starts on a real clock after a cold boot (effective next boot)
+	@sudo deploy/clock/install-clock-guard.sh
+
+# install-data-root-recovery: when the data drive drops out, systemd stops every
+#   service that uses it (correctly). This udev rule mounts the drive again when it
+#   reappears, and the mount restarts the enabled services (their WantedBy=, set by
+#   each install-service). Nothing is restarted now. Checked by verify-deploy.
+#   The same rule sets the drive's SCSI command timeout whenever it appears
+#   (DATA_DRIVE_TIMEOUT seconds; also applied now if the drive is attached): a
+#   1 s timeout aborted slow reads under load and reset jetson1's T7.
+#   Run by services-install and install-host (after the fstab line exists);
+#   idempotent. See deploy/storage/.
+DATA_DRIVE_TIMEOUT ?= 30
+install-data-root-recovery:   ## remount the data drive and restart Orpheus when the drive reconnects
+	@sudo env ORPHEUS_DATA_DRIVE_TIMEOUT="$(DATA_DRIVE_TIMEOUT)" deploy/storage/install-data-root-recovery.sh "$(ORPHEUS_DATA_ROOT)"
 
 install-backbone:
 	@# Safety gate FIRST (before any install, so a bad invocation fails fast):
@@ -306,8 +386,8 @@ upsert-backbone-env:
 # check-installable — anti-rot guard (run in CI). Asserts the per-host install set
 #   (COMPONENT_DIRS / INSTALLABLE) and the all-in-one `services-install` agree, so
 #   a component added to one but not the other can't silently fall out of a
-#   per-host install. Catches service-only members (e.g. bluetooth-autoconnect)
-#   that have no dev install-<name> target. The broker is install-backbone, not a
+#   per-host install. Catches service-only members that have no dev
+#   install-<name> target. The broker is install-backbone, not a
 #   per-host component, so it's excluded.
 check-installable:
 	@echo "Checking COMPONENT_DIRS/INSTALLABLE vs services-install..."
@@ -349,8 +429,13 @@ test-ui:
 
 test-gps:
 	@echo "Testing orpheus-gps..."
-	@$(MAKE) -C services/orpheus-gps test
+	@$(MAKE) -C services/orpheus-gps test VENV=$(GPS_VENV)
 	@echo "✅ orpheus-gps tests passed"
+
+test-audio-output:
+	@echo "Testing orpheus-audio-output..."
+	@$(MAKE) -C services/orpheus-audio-output test
+	@echo "✅ orpheus-audio-output tests passed"
 
 test-audio-motion:
 	@echo "Testing orpheus-agent-audio-motion..."
@@ -366,6 +451,23 @@ test-audio-events:
 	@echo "Testing orpheus-agent-audio-events..."
 	@$(MAKE) -C agents/orpheus-agent-audio-events test
 	@echo "✅ orpheus-agent-audio-events tests passed"
+
+# Local inference workers are libraries/children, never independently installed services.
+.PHONY: install-inference test-inference lint-inference format-inference coverage-inference install-panns-gpu
+install-inference:
+	$(MAKE) -C platform/orpheus-inference install
+test-inference:
+	$(MAKE) -C platform/orpheus-inference test
+lint-inference:
+	$(MAKE) -C platform/orpheus-inference lint
+format-inference:
+	$(MAKE) -C platform/orpheus-inference format
+coverage-inference:
+	$(MAKE) -C platform/orpheus-inference coverage
+install-panns-gpu:
+	$(MAKE) -C workers/orpheus-worker-panns install
+
+lint: lint-inference
 
 test-video-motion:
 	@echo "Testing orpheus-agent-video-motion..."
@@ -394,13 +496,13 @@ test-crow-detection:
 
 test-event-correlator:
 	@echo "Testing orpheus-agent-event-correlator..."
-	@$(MAKE) -C agents/orpheus-agent-event-correlator test
+	@$(MAKE) -C agents/orpheus-agent-event-correlator test VENV=$(CORRELATOR_VENV)
 	@echo "✅ orpheus-agent-event-correlator tests passed"
 
 #==============================================================================
 # Coverage Targets
 #==============================================================================
-coverage-all: coverage-common coverage-ui coverage-gps coverage-audio-motion coverage-audio-playback coverage-audio-events coverage-video-motion coverage-video-snapshotter coverage-video-timelapser coverage-bird-detection coverage-crow-detection coverage-event-correlator
+coverage-all: coverage-common coverage-ui coverage-gps coverage-audio-output coverage-audio-motion coverage-audio-playback coverage-audio-events coverage-video-motion coverage-video-snapshotter coverage-video-timelapser coverage-bird-detection coverage-crow-detection coverage-event-correlator
 	@echo ""
 	@echo "============================================"
 	@echo "✅ Coverage reports generated for all projects"
@@ -435,10 +537,22 @@ coverage-gps:
 	@echo "📊 Coverage for orpheus-gps..."
 	@echo "============================================"
 	@cd services/orpheus-gps && \
-		if [ -d venv ]; then \
-			. venv/bin/activate && PYTHONPATH=src python -m pytest tests/ --cov=orpheus_gps $(COV_REPORTS) --cov-fail-under=70; \
+		if [ -d $(GPS_VENV) ]; then \
+			. $(GPS_VENV)/bin/activate && PYTHONPATH=src python -m pytest tests/ --cov=orpheus_gps $(COV_REPORTS) --cov-fail-under=70; \
 		else \
 			echo "⚠️  No venv found. Run 'make install-gps' first."; \
+			exit 1; \
+		fi
+
+coverage-audio-output:
+	@echo ""
+	@echo "📊 Coverage for orpheus-audio-output..."
+	@echo "============================================"
+	@cd services/orpheus-audio-output && \
+		if [ -d venv ]; then \
+			. venv/bin/activate && PYTHONPATH=src python -m pytest tests/ --cov=orpheus_audio_output $(COV_REPORTS) --cov-fail-under=70; \
+		else \
+			echo "⚠️  No venv found. Run 'make install-audio-output' first."; \
 			exit 1; \
 		fi
 
@@ -543,8 +657,8 @@ coverage-event-correlator:
 	@echo "📊 Coverage for orpheus-agent-event-correlator..."
 	@echo "============================================"
 	@cd agents/orpheus-agent-event-correlator && \
-		if [ -d venv ]; then \
-			. venv/bin/activate && PYTHONPATH=src python -m pytest tests/ --cov=orpheus_agent_event_correlator $(COV_REPORTS) --cov-fail-under=70; \
+		if [ -d $(CORRELATOR_VENV) ]; then \
+			. $(CORRELATOR_VENV)/bin/activate && PYTHONPATH=src:../orpheus-agent-audio-playback/src python -m pytest tests/ --cov=orpheus_agent_event_correlator $(COV_REPORTS) --cov-fail-under=70; \
 		else \
 			echo "⚠️  No venv found. Run 'make install-event-correlator' first."; \
 			exit 1; \
@@ -553,7 +667,7 @@ coverage-event-correlator:
 #==============================================================================
 # Lint Targets
 #==============================================================================
-lint: lint-common lint-ui lint-gps lint-audio-motion lint-audio-playback lint-audio-events lint-video-motion lint-video-snapshotter lint-video-timelapser lint-bird-detection lint-crow-detection lint-event-correlator lint-backplane
+lint: lint-common lint-ui lint-gps lint-audio-output lint-audio-motion lint-audio-playback lint-audio-events lint-video-motion lint-video-snapshotter lint-video-timelapser lint-bird-detection lint-crow-detection lint-event-correlator lint-backplane
 	@echo "✅ All linting complete"
 
 lint-common:
@@ -568,8 +682,13 @@ lint-ui:
 
 lint-gps:
 	@echo "Linting orpheus-gps..."
-	@$(MAKE) -C services/orpheus-gps lint
+	@$(MAKE) -C services/orpheus-gps lint VENV=$(GPS_VENV)
 	@echo "✅ orpheus-gps linted"
+
+lint-audio-output:
+	@echo "Linting orpheus-audio-output..."
+	@$(MAKE) -C services/orpheus-audio-output lint
+	@echo "✅ orpheus-audio-output linted"
 
 lint-audio-motion:
 	@echo "Linting orpheus-agent-audio-motion..."
@@ -613,7 +732,7 @@ lint-crow-detection:
 
 lint-event-correlator:
 	@echo "Linting orpheus-agent-event-correlator..."
-	@$(MAKE) -C agents/orpheus-agent-event-correlator lint
+	@$(MAKE) -C agents/orpheus-agent-event-correlator lint VENV=$(CORRELATOR_VENV)
 	@echo "✅ orpheus-agent-event-correlator linted"
 
 lint-backplane:
@@ -624,7 +743,7 @@ lint-backplane:
 #==============================================================================
 # Format Targets
 #==============================================================================
-format: format-common format-ui format-gps format-audio-motion format-audio-playback format-audio-events format-video-motion format-video-snapshotter format-video-timelapser format-bird-detection format-crow-detection format-event-correlator format-backplane
+format: format-common format-ui format-gps format-audio-output format-audio-motion format-audio-playback format-audio-events format-video-motion format-video-snapshotter format-video-timelapser format-bird-detection format-crow-detection format-event-correlator format-backplane
 	@echo "✅ All formatting complete"
 
 mbake:
@@ -646,6 +765,11 @@ format-gps:
 	@echo "Formatting orpheus-gps..."
 	@$(MAKE) -C services/orpheus-gps format
 	@echo "✅ orpheus-gps formatted"
+
+format-audio-output:
+	@echo "Formatting orpheus-audio-output..."
+	@$(MAKE) -C services/orpheus-audio-output format
+	@echo "✅ orpheus-audio-output formatted"
 
 format-audio-motion:
 	@echo "Formatting orpheus-agent-audio-motion..."
@@ -700,7 +824,7 @@ format-backplane:
 #==============================================================================
 # Clean Targets
 #==============================================================================
-clean: clean-common clean-ui clean-gps clean-audio-motion clean-audio-playback clean-audio-events clean-video-motion clean-video-snapshotter clean-video-timelapser clean-bird-detection clean-crow-detection clean-event-correlator clean-backplane
+clean: clean-common clean-ui clean-gps clean-audio-output clean-audio-motion clean-audio-playback clean-audio-events clean-video-motion clean-video-snapshotter clean-video-timelapser clean-bird-detection clean-crow-detection clean-event-correlator clean-backplane
 	@find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 	@find . -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
@@ -722,6 +846,11 @@ clean-gps:
 	@echo "Cleaning orpheus-gps..."
 	@$(MAKE) -C services/orpheus-gps clean 2>/dev/null || true
 	@echo "✅ orpheus-gps cleaned"
+
+clean-audio-output:
+	@echo "Cleaning orpheus-audio-output..."
+	@$(MAKE) -C services/orpheus-audio-output clean 2>/dev/null || true
+	@echo "✅ orpheus-audio-output cleaned"
 
 clean-audio-motion:
 	@echo "Cleaning orpheus-agent-audio-motion..."
@@ -778,11 +907,22 @@ clean-backplane:
 #==============================================================================
 services-install:
 	@echo "Installing system services..."
+	@# The station's host setup first, so a refusal leaves no unit installed:
+	@# packages and uv, the data drive (fstab, before data-root recovery reads it),
+	@# the three safeguards, Python 3.12, the audio alias, then the models.
+	@$(MAKE) install-host-packages
+	@$(MAKE) install-data-drive
+	@$(MAKE) install-syslog-maxsize
+	@$(MAKE) install-clock-guard
+	@$(MAKE) install-data-root-recovery
+	@$(MAKE) provision-python UV="$(ORPHEUS_UV)"
+	@$(MAKE) install-audio-alias
+	@$(MAKE) install-models
 	@$(MAKE) -C platform/orpheus-common install-service
 	@$(MAKE) -C services/orpheus-backplane install-service
 	@$(MAKE) -C services/orpheus-gps install-service
 	@$(MAKE) -C services/orpheus_ui install-service
-	@$(MAKE) -C services/orpheus-bluetooth-autoconnect install-service
+	@$(MAKE) -C services/orpheus-audio-output install-service
 	@$(MAKE) -C agents/orpheus-agent-audio-motion install-service
 	@$(MAKE) -C agents/orpheus-agent-audio-playback install-service
 	@$(MAKE) -C agents/orpheus-agent-audio-events install-service
@@ -800,7 +940,7 @@ services-start:
 	@sleep 2  # Wait for MQTT to be ready
 	@$(MAKE) -C services/orpheus-gps service-start
 	@$(MAKE) -C services/orpheus_ui service-start
-	@$(MAKE) -C services/orpheus-bluetooth-autoconnect service-start
+	@$(MAKE) -C services/orpheus-audio-output service-start
 	@$(MAKE) -C agents/orpheus-agent-audio-motion service-start
 	@$(MAKE) -C agents/orpheus-agent-audio-playback service-start
 	@$(MAKE) -C agents/orpheus-agent-audio-events service-start
@@ -823,7 +963,7 @@ services-stop:
 	@$(MAKE) -C agents/orpheus-agent-audio-events service-stop 2>/dev/null || true
 	@$(MAKE) -C agents/orpheus-agent-audio-playback service-stop 2>/dev/null || true
 	@$(MAKE) -C agents/orpheus-agent-audio-motion service-stop 2>/dev/null || true
-	@$(MAKE) -C services/orpheus-bluetooth-autoconnect service-stop 2>/dev/null || true
+	@$(MAKE) -C services/orpheus-audio-output service-stop 2>/dev/null || true
 	@$(MAKE) -C services/orpheus_ui service-stop 2>/dev/null || true
 	@$(MAKE) -C services/orpheus-backplane service-stop 2>/dev/null || true
 	@echo "✅ Services stopped"
@@ -856,6 +996,11 @@ sim-fleet-up:
 	@$(COMPOSE) --profile fleet up -d --build
 	@echo "✅ Fleet up.  Validate the real-audio cascade: make sim-validate   Stop: make sim-down"
 
+sim-config:
+	@echo "Validating the Simulacrum Compose configuration..."
+	@$(COMPOSE) config --quiet
+	@echo "✅ Simulacrum Compose configuration is valid"
+
 # Real-audio end-to-end validation: inject one audio.motion (crow clip) into the
 # running fleet and assert the cascade lands an EntityEvent. Needs sim-fleet-up.
 #
@@ -871,7 +1016,8 @@ $(SIM_VALIDATE_PYTHON):
 
 sim-validate: $(SIM_VALIDATE_PYTHON)
 	@echo "Validating the real-audio cascade against the running fleet..."
-	@ORPHEUS_E2E_REAL_AUDIO=1 $(SIM_VALIDATE_PYTHON) -m pytest tests/e2e_bdd -v -m real_audio
+	@ORPHEUS_TEST_NATS_URL=nats://127.0.0.1:4222 $(SIM_VALIDATE_PYTHON) -m orpheus_common.testing.simulacrum
+	@ORPHEUS_TEST_NATS_URL=nats://127.0.0.1:4222 ORPHEUS_E2E_REAL_AUDIO=1 $(SIM_VALIDATE_PYTHON) -m pytest tests/e2e_bdd -v -m real_audio
 
 sim-down:
 	@echo "Stopping the Orpheus Simulacrum (all profiles)..."
@@ -952,12 +1098,12 @@ update-services:
 	@# would fail its _deploy-check. Install-or-update per component so new agents
 	@# actually land instead of aborting the run or being silently skipped.
 	@# Every deployed component, not just UI + agents: gps and
-	@# bluetooth-autoconnect must ride the same upgrade or they keep running
+	@# audio-output must ride the same upgrade or they keep running
 	@# old code against a transport the upgrade may have replaced.
 	@# `|| exit $$?` on both branches: a for-loop's exit status is its LAST
 	@# iteration's, so without it a mid-loop failure still prints the
 	@# success banner while a component runs stale code.
-	@for c in services/orpheus_ui services/orpheus-gps services/orpheus-bluetooth-autoconnect $(filter agents/%,$(PYTHON_PROJECTS)); do \
+	@for c in services/orpheus_ui services/orpheus-gps services/orpheus-audio-output $(filter agents/%,$(PYTHON_PROJECTS)); do \
 		name=$$(basename $$c); \
 		case "$$c" in \
 			services/orpheus_ui) root="$(DEPLOY_PREFIX)/ui";; \
@@ -1000,7 +1146,7 @@ update-all:
 	@$(MAKE) -C agents/orpheus-agent-audio-events service-stop 2>/dev/null || true
 	@$(MAKE) -C agents/orpheus-agent-audio-playback service-stop 2>/dev/null || true
 	@$(MAKE) -C agents/orpheus-agent-audio-motion service-stop 2>/dev/null || true
-	@$(MAKE) -C services/orpheus-bluetooth-autoconnect service-stop 2>/dev/null || true
+	@$(MAKE) -C services/orpheus-audio-output service-stop 2>/dev/null || true
 	@$(MAKE) -C services/orpheus-backplane service-stop 2>/dev/null || true
 	@echo ""
 	@echo "Step 2: Updating orpheus-common library..."
@@ -1009,7 +1155,7 @@ update-all:
 	@echo "Step 3: Updating services (MQTT first, then others)..."
 	@cd services/orpheus-backplane && $(MAKE) update || true
 	@cd services/orpheus_ui && $(MAKE) update || true
-	@cd services/orpheus-bluetooth-autoconnect && $(MAKE) update || true
+	@cd services/orpheus-audio-output && $(MAKE) update || true
 	@echo ""
 	@echo "Step 4: Updating agents..."
 	@cd agents/orpheus-agent-audio-motion && $(MAKE) update || true
@@ -1064,9 +1210,8 @@ download-models:
 	@echo "Downloading PANNs Cnn14 SED checkpoint for orpheus-agent-audio-events..."
 	@$(MAKE) -C agents/orpheus-agent-audio-events download-models
 	@echo ""
-	@echo "ℹ  AVES/MT models for crow-detection are not automated yet —"
-	@echo "    see agents/orpheus-agent-crow-detection/README.md for the manual"
-	@echo "    download steps."
+	@echo "ℹ  Crow-detection's AVES models: make -C agents/orpheus-agent-crow-detection"
+	@echo "    download-models (needs ORPHEUS_DATA_ROOT)."
 
 # verify-deploy — fast, READ-ONLY post-upgrade health check. Run on the box
 # after 'make update-services' (or update-all) to answer "did the upgrade
@@ -1090,6 +1235,12 @@ download-models:
 #      nothing and a timer that has not fired yet reports amber, not red.
 #      This shipped once: orpheus-storage-sweep named a platform venv no
 #      installer built.
+#   2c. Deployment isolation (scripts/verify-deploy-isolation.sh): no runtime
+#      /run/systemd drop-ins or units, no home-directory path in a unit's
+#      effective ExecStart/Environment/WorkingDirectory/EnvironmentFile, and
+#      no deployed venv depending on a home directory. A runtime drop-in once
+#      kept an agent on experimental home-directory code across a deploy,
+#      and a copied dev venv left a deployed one importing from a checkout.
 #   3. Event-bus broker probe (scripts/verify-broker.sh): the configured
 #      backend's broker must answer, or the freshly-restarted agents are
 #      crash-looping on connect(). Skipped when no deployed config exists.
@@ -1119,6 +1270,14 @@ show-deployed:
 	if [ -e "$$src" ]; then \
 		echo "  last synced:   $$(stat -c '%y' "$$src" 2>/dev/null || stat -f '%Sm' "$$src" 2>/dev/null || echo '?')"; \
 	fi
+
+# match-deployed [REV=...] — the deployed source commit, from file contents.
+# show-deployed cannot answer this on an rsync deploy (no Git metadata), and
+# a checkout's HEAD is not proof. With REV, fails if any deployed component
+# matches only commits REV does not contain: deploying REV would revert them.
+# Read-only. Candidates are every ref in this checkout (git fetch first).
+match-deployed:
+	@python3 scripts/match-deployed.py --prefix "$(DEPLOY_PREFIX)" $(if $(REV),--against "$(REV)") $(ARGS)
 
 verify-deploy:
 	@echo "═══════════════════════════════════════════════════════════════"
@@ -1209,6 +1368,8 @@ verify-deploy:
 				echo "  ⚠️  $$u — could not read ExecStart"; \
 			elif [ -x "$$bin" ]; then \
 				echo "  ✅ $$u → $$bin"; \
+			elif stat "$$bin" 2>&1 | grep -q "Permission denied"; then \
+				echo "  ⚠️  $$u → $$bin cannot be checked as $$(id -un) (a parent directory is not readable); rerun with sudo"; \
 			else \
 				echo "  ❌ $$u → $$bin does not exist — this unit cannot start"; \
 				fail=1; \
@@ -1216,6 +1377,57 @@ verify-deploy:
 		done; \
 	else \
 		echo "  ⚠️  systemctl not found (not a systemd host) — ExecStart checks skipped"; \
+	fi; \
+	echo ""; \
+	echo "Deployment isolation (no /run/systemd overrides; nothing depends on a home directory):"; \
+	if out=$$(scripts/verify-deploy-isolation.sh "$(DEPLOY_PREFIX)" 2>&1); then \
+		echo "$$out" | sed 's/^/  /'; \
+	else \
+		echo "$$out" | sed 's/^/  /'; \
+		fail=1; \
+	fi; \
+	echo ""; \
+	echo "Dashboard service inventory (dashboard.services names installed units; warns, does not fail):"; \
+	if command -v systemctl >/dev/null 2>&1; then \
+		scripts/check-dashboard-services.sh "$(DEPLOY_PREFIX)/config/orpheus.yaml" 2>&1 | sed 's/^/  /'; \
+	else \
+		echo "  ⚠️  systemctl not found (not a systemd host) — dashboard inventory not checked"; \
+	fi; \
+	echo ""; \
+	echo "Data-drive dependency (services using $(ORPHEUS_DATA_ROOT) wait for it to be mounted):"; \
+	if command -v systemctl >/dev/null 2>&1; then \
+		if out=$$(scripts/verify-data-mount-dependency.sh "$(ORPHEUS_DATA_ROOT)" 2>&1); then \
+			echo "$$out" | sed 's/^/  /'; \
+		else \
+			echo "$$out" | sed 's/^/  /'; \
+			fail=1; \
+		fi; \
+	else \
+		echo "  ⚠️  systemctl not found (not a systemd host) — data-drive dependency not checked"; \
+	fi; \
+	echo ""; \
+	echo "Data-drive recovery (when the drive reconnects, it is mounted again and Orpheus restarts):"; \
+	if command -v systemctl >/dev/null 2>&1; then \
+		if out=$$(scripts/verify-data-root-recovery.sh "$(ORPHEUS_DATA_ROOT)" 2>&1); then \
+			echo "$$out" | sed 's/^/  /'; \
+		else \
+			echo "$$out" | sed 's/^/  /'; \
+			fail=1; \
+		fi; \
+	else \
+		echo "  ⚠️  systemctl not found (not a systemd host) — data-drive recovery not checked"; \
+	fi; \
+	echo ""; \
+	echo "Clock at boot (services start only once NTP has set the clock, or after a bounded wait):"; \
+	if command -v systemctl >/dev/null 2>&1; then \
+		if out=$$(scripts/verify-clock-guard.sh 2>&1); then \
+			echo "$$out" | sed 's/^/  /'; \
+		else \
+			echo "$$out" | sed 's/^/  /'; \
+			fail=1; \
+		fi; \
+	else \
+		echo "  ⚠️  systemctl not found (not a systemd host) — boot clock not checked"; \
 	fi; \
 	echo ""; \
 	echo "systemd timers (the timer must be active; its one-shot is idle between runs):"; \
@@ -1264,12 +1476,13 @@ verify-deploy:
 	db="$(ORPHEUS_DATA_ROOT)/detections/orpheus.db"; \
 	if [ ! -f "$$db" ]; then \
 		echo "  (no DB at $$db - fresh host? skipped)"; \
-	elif ! command -v sqlite3 >/dev/null 2>&1; then \
-		echo "  (sqlite3 not found - data-read smoke skipped)"; \
+	elif ! command -v python3 >/dev/null 2>&1; then \
+		echo "  (python3 not found - data-read smoke skipped)"; \
 	else \
-		dc=$$(sqlite3 "$$db" "SELECT count(*) FROM detections" 2>&1); \
+		count='import sqlite3, sys; c = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True); print(c.execute("SELECT count(*) FROM " + sys.argv[2]).fetchone()[0])'; \
+		dc=$$(python3 -c "$$count" "$$db" detections 2>&1 | tail -n 1); \
 		if echo "$$dc" | grep -qE '^[0-9]+$$'; then \
-			ec=$$(sqlite3 "$$db" "SELECT count(*) FROM entities" 2>/dev/null || echo "n/a"); \
+			ec=$$(python3 -c "$$count" "$$db" entities 2>/dev/null || echo "n/a"); \
 			echo "  OK  detections=$$dc  entities=$$ec - old data reads after migration"; \
 		else \
 			echo "  FAIL detections read failed: $$dc"; \
@@ -1301,12 +1514,25 @@ verify-deploy:
 			echo "  ⚠️  the journal is in RAM (no /var/log/journal): it is lost on every reboot,"; \
 			echo "      so a crash takes its own evidence with it, and any SystemMaxUse is inert"; \
 		fi; \
+		retention=$$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null | grep -iE '^\s*MaxRetentionSec=' | tail -1 | cut -d= -f2 | tr -d ' '); \
+		case "$$retention" in ""|0) ;; *) \
+			echo "  ⚠️  journald MaxRetentionSec=$$retention: after a power cut it deletes the crashed"; \
+			echo "      boot's journal, which journald renames before the clock is set (2024/1970)."; \
+			echo "      Remove it; make install-log-bounds ships a drop-in without it";; \
+		esac; \
 		if [ -f /etc/systemd/journald.conf.d/10-orpheus.conf ]; then \
 			echo "  OK  host log bounds installed (journald persistent + capped, no syslog mirror)"; \
 		else \
 			echo "  ⚠️  host log bounds NOT installed — /var/log/syslog is bounded by rotation"; \
 			echo "      schedule, not size, so a flooding service can fill the system disk."; \
 			echo "      Opt in with:  make install-log-bounds     (undo: rm the drop-in, restart journald)"; \
+		fi; \
+		if [ -f /etc/logrotate.d/rsyslog ]; then \
+			if out=$$(deploy/logrotate/install-syslog-maxsize.sh --check 2>&1); then \
+				echo "  OK  $$out"; \
+			else \
+				echo "  ⚠️  system log rotation:"; printf '%s\n' "$$out" | sed 's/^/      /'; \
+			fi; \
 		fi; \
 	else \
 		echo "  (not a systemd host — unit and journal checks skipped)"; \
@@ -1364,15 +1590,16 @@ backfill-entity-types-dry-run:
 # End-to-end BDD scenarios (tests/bdd/) — drives the correlation loop in-process
 # via the event-correlator venv (which has behave + orpheus-common). See
 # docs/TESTING.md.
-BDD_BEHAVE ?= agents/orpheus-agent-event-correlator/venv/bin/behave
-BDD_PYTEST ?= agents/orpheus-agent-event-correlator/venv/bin/pytest
+BDD_BEHAVE ?= agents/orpheus-agent-event-correlator/$(CORRELATOR_VENV)/bin/behave
+BDD_PYTEST ?= agents/orpheus-agent-event-correlator/$(CORRELATOR_VENV)/bin/pytest
+BDD_FEATURES ?= tests/bdd
 test-bdd:
 	@if [ ! -x "$(BDD_BEHAVE)" ]; then \
 		echo "❌ behave not found at $(BDD_BEHAVE) — run 'make install-event-correlator' (adds the dev extras)."; \
 		exit 1; \
 	fi
-	@echo "Running end-to-end BDD scenarios (tests/bdd)..."
-	@$(BDD_BEHAVE) tests/bdd
+	@echo "Running end-to-end BDD scenarios ($(BDD_FEATURES))..."
+	@$(BDD_BEHAVE) $(BDD_FEATURES)
 
 # sim-matrix-ci — the GENERATED failure matrix (full powerset) through the real
 # correlator in-process (no models, no docker). docs/designs/sim-test-matrix.md.
@@ -1399,6 +1626,7 @@ BATS_CORE_TAG    ?= v1.12.0
 BATS_SUPPORT_TAG ?= v0.3.0
 BATS_ASSERT_TAG  ?= v2.2.4
 BATS_BIN         := $(BATS_LIB_DIR)/bats-core/bin/bats
+BATS_TESTS       ?= tests/bats/*.bats
 
 test-bash:
 	@for spec in bats-core=$(BATS_CORE_TAG) bats-support=$(BATS_SUPPORT_TAG) bats-assert=$(BATS_ASSERT_TAG); do \
@@ -1410,8 +1638,8 @@ test-bash:
 			mv "$$dest.tmp" "$$dest"; \
 		fi; \
 	done
-	@echo "Running bash script tests (tests/bats/*.bats)..."
-	@"$(BATS_BIN)" tests/bats/*.bats
+	@echo "Running bash script tests ($(BATS_TESTS))..."
+	@"$(BATS_BIN)" $(BATS_TESTS)
 
 # reconcile — event-sourcing shadow reconciliation (determinism contract §3.3):
 # compare the durable domain stream vs the SQLite DB by event_id. ARGS passes flags
@@ -1438,6 +1666,29 @@ SWEEP_BIN = $(shell \
 	else \
 		echo "platform/orpheus-common/venv/bin/orpheus-storage-sweep"; \
 	fi)
+
+# provision-python — the station's Python 3.12 for GPS and the event
+# correlator (ADR 0024): pinned CPython 3.12.13 under /opt/orpheus/python,
+# which their installers then use by default. Leaves the system interpreters
+# alone: 3.9 (other agents, UI, platform) and 3.8 (the PANNs CUDA worker venv).
+# UV=/path/to/uv names the uv to use (services-install passes the pinned one).
+provision-python:
+	@sudo env UV="$(UV)" scripts/provision-python.sh $(ARGS)
+
+# backup-databases — the pre-upgrade safety net: a VACUUM INTO snapshot of
+# every SQLite database under ORPHEUS_DATA_ROOT (live agents keep running),
+# integrity-checked, with SHA256SUMS + manifest.json, plus the deployed
+# orpheus.yaml and .env. Stdlib Python only: JetPack ships no sqlite3 CLI.
+# Root because /opt/orpheus/config/.env is root-only; the result is chowned
+# to the data root's owner. ARGS passes flags (--dry-run, --quick, --dest DIR).
+backup-databases:
+	@sudo python3 scripts/backup-databases.py --data-root "$(ORPHEUS_DATA_ROOT)" \
+		--config-dir "$(DEPLOY_PREFIX)/config" $(ARGS)
+
+# verify-backup BACKUP=DIR — re-check a backup before restoring from it.
+verify-backup:
+	@[ -n "$(BACKUP)" ] || { echo "usage: make verify-backup BACKUP=/data/orpheus/backups/<stamp>"; exit 2; }
+	@sudo python3 scripts/backup-databases.py --verify "$(BACKUP)" $(ARGS)
 
 # storage-report — what the retention sweep would delete, without deleting it.
 #
@@ -1467,11 +1718,16 @@ test-all:
 	@echo "  Running All Tests (continues on error to show all failures)"
 	@echo "══════════════════════════════════════════════════════════════"
 	@failed=""; \
-	for dir in platform/orpheus-common services/orpheus_ui services/orpheus-gps agents/orpheus-agent-*; do \
+	for dir in platform/orpheus-common platform/orpheus-inference services/orpheus_ui services/orpheus-gps services/orpheus-audio-output agents/orpheus-agent-*; do \
 		if [ -f "$$dir/Makefile" ]; then \
 			echo ""; \
 			echo "Testing $$dir..."; \
-			(cd "$$dir" && $(MAKE) test) || failed="$$failed $$dir"; \
+			case "$$dir" in \
+				services/orpheus-gps) venv_override="VENV=$(GPS_VENV)" ;; \
+				agents/orpheus-agent-event-correlator) venv_override="VENV=$(CORRELATOR_VENV)" ;; \
+				*) venv_override="" ;; \
+		esac; \
+			(cd "$$dir" && $(MAKE) test $$venv_override) || failed="$$failed $$dir"; \
 		fi; \
 	done; \
 	echo ""; \

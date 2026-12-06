@@ -6,7 +6,7 @@ with `agents/orpheus-agent-audio-events/`.
 
 **Author:** scott + claude
 
-**Last updated:** 2026-07-02
+**Last updated:** 2026-11-14
 
 **Doc-sync contract:** per non-negotiable #12 (AGENTS.md), changes to this
 agent update this doc in the same commit.
@@ -343,7 +343,7 @@ class AudioEventsConfig:
     bridge_ms: int = 100
     min_interval_ms: int = 150
     max_labels_per_clip: int | None = None # top-K cap per clip; unset = no cap
-    device: str = "auto"                   # "auto" | "cuda" | "cpu" | passthrough
+    device: str = "auto"                   # "auto" | "cuda" | "cpu"
     # MQTT (defaults also overridable via mqtt.topics.* in orpheus.yaml)
     input_topic: str = "orpheus/audio/motion/events"
     output_topic: str = "orpheus/detection/audio/events"
@@ -358,7 +358,21 @@ Defaults are conservative; expect tuning during field validation.
 `orpheus_common.utils.select_torch_device` seam: `"auto"` (the default) picks
 CUDA when available, else CPU — survivable on a GPU-less host; an explicit
 `"cuda"` with no CUDA **fails loud at startup** (the operator demanded a GPU);
-anything more specific (`"cuda:1"`, `"mps"`) passes through untouched.
+PANNs rejects other device selections (`"cuda:1"`, `"mps"` included) during
+configuration validation because this wrapper does not implement them. The
+shared selector's pass-through behavior does not extend this model's support.
+
+**Optional subprocess execution** — `backend: gpu_worker` selects the separately
+pinned Jetson CUDA implementation, and `backend: auto` discovers that supported
+implementation before falling back to the in-process model. Explicit device/model
+choices remain authoritative. See the [operator guide](../operator-manual/panns-gpu.md)
+for precise selection, queue, memory, expiry, failure and rollback semantics, and
+[ADR 0019](../adr/0019-agent-owned-inference-workers.md) for hardware evidence.
+The agent still owns the common post-processing, lineage and publication/persistence
+path. The [architecture contract](../ARCHITECTURE.md#architecture-contract) and
+[ADR 0020](../adr/0020-portable-capabilities-and-runtime-boundaries.md) govern
+runtime separation and future backend changes. A recording's age is not a reason
+to skip classification unless an operator explicitly configures the optional TTL.
 
 **`max_concurrent_clips`** (bounded worker pool) — the agent dispatches each
 `audio.motion` clip to a bounded `ThreadPoolExecutor`; a new tick starts a fresh
@@ -454,7 +468,8 @@ the bus publish). The agent fills in the hooks:
 - `on_shutdown()` — final log line with the processed/emitted counters.
 
 Behavioral notes where the shipped code differs from the original draft of
-this section:
+this section (for the default in-process backend; the optional worker warms
+before readiness and uses bounded admission instead of an unbounded backlog):
 
 - **No synthetic-clip warm-up at startup.** The draft planned one; the code
   loads the model in `on_setup()` and serves the first real clip cold
@@ -762,10 +777,20 @@ issue.
 
 ## 8. Performance & Resource Budget
 
+The opt-in isolated GPU backend uses shared pipe IPC/supervision with a Python
+3.8 NVIDIA Torch worker; the agent and default in-process backend stay on Python
+3.9. Backend selection, installation, bounded admission, expiry, recovery and host
+memory guards are documented in the [operator guide](../operator-manual/panns-gpu.md).
+See [ADR 0019](../adr/0019-agent-owned-inference-workers.md) for the worker
+boundary, queue tradeoffs and limits of the field evidence.
+Its prototype measured 15.2 ms median IPC overhead and 12–15 s reload; recovery
+runs independently of clip requests because it exceeds their default lifetime.
+Repository integration still needs the on-device validation listed in that guide.
+
 | Resource | Budget | Notes |
 |---|---|---|
 | Inference latency (Cnn14 SED, 3-s clip) | ≤ 200 ms on Orin NX GPU | Estimated; benchmark in Commit 3. Cnn10 fallback target: ≤ 50 ms. |
-| Steady-state GPU memory | ≤ 1.5 GB for the new agent | BirdNET ~400 MB, AVES ~400 MB, crow-tools ~200 MB; ~6 GB headroom typical. |
+| GPU worker host memory | 4,702 MiB MemAvailable drop measured at startup | Replaces the unverified ≤1.5 GB estimate. Cgroup charge was only 1,734 MiB; MemoryHigh was ineffective on the prototype station. Measure full-station peak demand before enabling. |
 | Steady-state CPU | ≤ 5% extra on idle | Audio-motion duty cycle determines real load. |
 | DB row growth | ~2-5× current detection rate | We now emit multiple audio.classified per clip; budget storage and the existing rotation/cleanup policy. |
 | Thermal | No regression in `jtop` CPU/GPU temps after 24h soak | If we see regression, drop to Cnn10. |

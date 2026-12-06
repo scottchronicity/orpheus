@@ -317,7 +317,7 @@ export default function Media() {
             <>
               <div className="flex-1 min-w-32">
                 <label className="block text-sm font-medium text-slate-400 mb-2">
-                  Date
+                  Date (UTC)
                 </label>
                 <div className="relative">
                   <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
@@ -356,7 +356,7 @@ export default function Media() {
           {activeTab === 'timelapses' && (
             <div className="flex-1 min-w-32">
               <label className="block text-sm font-medium text-slate-400 mb-2">
-                Date (leave blank for all)
+                Schedule date (leave blank for all)
               </label>
               <div className="relative">
                 <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
@@ -525,9 +525,12 @@ export default function Media() {
                     className="bg-slate-800/50 rounded-xl border border-slate-700 overflow-hidden"
                   >
                     {videoBlobUrls[timelapse.filename] ? (
+                      /* No aspect-video here: the element takes the clip's own
+                         aspect ratio instead of having 16:9 forced onto it, so a
+                         3:2 timelapse plays at its real shape rather than boxed. */
                       <video
                         controls
-                        className="w-full aspect-video bg-slate-900"
+                        className="w-full bg-slate-900"
                         preload="metadata"
                       >
                         <source src={videoBlobUrls[timelapse.filename]} type="video/mp4" />

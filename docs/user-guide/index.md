@@ -32,9 +32,17 @@ table](../assets/entities.png)
 
 - **Birds** — species detections (BirdNET). Browse, filter, and play back the audio
   clip that triggered each detection.
-- **Crows** — the corvid-specialist channel (call type / context).
+- **Crows** — the corvid-specialist channel (call type / context). Its "Crow Call
+  Events" section counts correlated events whose evidence includes a crow-call
+  classification; one event is one sighting, not one identified bird.
 - **Audio Events** — non-bird sounds (PANNs / AudioSet): dogs, vehicles, speech,
   sirens, and the rest of the soundscape, each labelled by type.
+- **Dashboard** — the station at a glance: CPU, memory, disks, uptime, the GPU
+  card, and the services it runs. The GPU card shows its load and temperature
+  and the memory it uses. A Jetson's GPU has no memory of its own; it shares
+  the system's, so the card shows how much of that shared memory is free, how
+  much the sound classifier (PANNs) holds on the GPU, and the level below which
+  that classifier pauses itself until memory frees up.
 - **Entities** — the correlator's fused view: one entity per real-world animal/event,
   built from the evidence of several classifiers (e.g. a crow seen by BirdNET +
   crow-tools + audio-events collapses into one entity). Each entity shows a small
@@ -117,6 +125,12 @@ same links appear in the detail view and on the Entities page. AudioSet labels
 link to the AudioSet ontology. Links prefer the scientific name so they land on
 the right taxon; legacy detections without one fall back to a common-name search.
 
+Date filters on the detection and video pages use your browser’s timezone, and
+so do the per-day and hour-of-day activity charts beside them; on the Entities
+page the Local/UTC switch chooses the zone for the table and both charts.
+The snapshot archive uses UTC date and hour filters. The timelapse archive uses
+the date from each camera’s schedule.
+
 ## Weather
 
 The Dashboard has a compact **Weather** card that shows the current temperature,
@@ -126,6 +140,30 @@ station is reporting.
 Weather ingestion is *stubbed*: the card, the storage, and the ingestor are written,
 but the Ecowitt field mapping is not, so no reading reaches the card on any
 installation today. You will not see this card until that lands.
+
+## Kiosk display
+
+`/kiosk` is a full-screen, read-only view of the station for a screen that is
+always on: a tablet by the window, a small monitor, or a laptop tab. Open
+`http://<station>:8082/kiosk`. It signs in as the guest by itself, and nothing
+on it can be clicked into or changed. It shows:
+
+- **Latest sightings:** the most recent entity, large, with how long ago it was
+  heard, which microphone heard it and how confident Orpheus is, and the next
+  few below it. Sounds Orpheus played itself are left out.
+- **Last 24 hours:** detections and species counted, the most-heard species, and
+  activity by hour of the day, with the current hour highlighted.
+- **Camera:** the latest saved snapshot, rotating through the cameras.
+- **Listening:** a live level meter per microphone.
+- **Station:** CPU, memory, disk and GPU use (with the GPU's temperature), how
+  many services are running, and any that are not. On the small 800×480 screen
+  this is one line at the bottom.
+
+The header shows the time, the weather when a station reports it, and one line
+of status ("All systems normal", "1 service need attention", or "Station
+unreachable", with the time of the last good data). Choosing panels, cameras,
+night dimming and text size is done in the address; see
+[Kiosk display](../operator-manual/kiosk.md#configure) in the Operator's Manual.
 
 ## Diagnostics page
 
