@@ -86,13 +86,14 @@ issue, not a code issue. Don't try to fix it from code.
 The orpheus_ui test job runs BOTH the Python backend's pytest AND the
 frontend's vitest — but CI calls the two halves separately, as
 `make -C backend coverage` and `make -C frontend test-coverage`, plus
-`make build-frontend` and `make test-e2e`. Locally,
+`make build-frontend`, `make install-e2e`, and `make test-e2e`. Locally,
 `make -C services/orpheus_ui test` runs the two unit suites but neither
 the e2e leg nor the coverage gates. If you change frontend code without backend changes, the
 job still runs (because `ui` filter matches `services/orpheus_ui/**`).
 
 `make build-frontend` does run in CI, as the setup step for the Playwright
-end-to-end suite (`make test-e2e`), so a build break is caught. Running
+end-to-end suite (`make install-e2e`, then `make test-e2e`), so a build break is
+caught. Running
 `make -C services/orpheus_ui/frontend build` locally is still the faster way to
 find one.
 

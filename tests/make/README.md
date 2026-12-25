@@ -16,6 +16,7 @@ No dependencies beyond `bash`, `make`, and `rsync`.
 - **common_python.mk** — default variable values, variable override behavior
 - **common_service.mk** — expected target definitions
 - **Makefile integration** — all 12 component Makefiles parse without errors, all 11 deployable components have a `deploy` target
+- **UI e2e harness opt-in** — `services/orpheus_ui`'s `install` skips Playwright and Chromium, `install-e2e` installs them, and `test-e2e` points to `install-e2e` when the harness is missing
 
 ## How it works
 
@@ -23,4 +24,4 @@ Tests create temporary fixture directories with minimal Makefiles that include t
 
 ## CI
 
-These tests run automatically in the `test-shared-make` job in `.github/workflows/pr-tests.yml` when files under `make/` or `tests/make/` change.
+These tests run automatically in the `test-shared-make` job in `.github/workflows/pr-tests.yml` when files under `make/`, `tests/make/`, or `services/orpheus_ui/Makefile` change.

@@ -84,10 +84,13 @@ make install          # Create venvs, install all dependencies
 
 This creates a Python virtual environment inside each component directory. Expect 5–10 minutes for the first install (model downloads + compilation of native extensions).
 
-`make install` also installs the dashboard frontend's dependencies and the end-to-end test harness, which downloads a private copy of Chromium (a few hundred MB) via Playwright. That is the browser the e2e suite drives; nothing else uses it. It does not produce a
-built bundle — `make -C services/orpheus_ui build-frontend` does that, and
+`make install` also installs the dashboard frontend's dependencies; it does not
+produce a built bundle — `make -C services/orpheus_ui build-frontend` does that, and
 `make dev-stack` does not need it because it serves the dashboard from the Vite dev
-server. See [Node.js: what needs it, and when](ORPHEUS_UI.md#nodejs-what-needs-it-and-when).
+server. The end-to-end test harness is opt-in:
+`make -C services/orpheus_ui install-e2e` installs Playwright and its private
+Chromium build when you need the e2e suite. See
+[Node.js: what needs it, and when](ORPHEUS_UI.md#nodejs-what-needs-it-and-when).
 
 Verify the install:
 
