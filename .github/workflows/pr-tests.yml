@@ -125,6 +125,7 @@ jobs:
             makefile-includes:
               - 'make/**'
               - 'tests/make/**'
+              - 'services/orpheus_ui/Makefile'
             shell-scripts:
               - 'scripts/**'
               - 'tests/bats/**'
@@ -285,6 +286,10 @@ jobs:
       - name: Build frontend for e2e tests
         working-directory: services/orpheus_ui
         run: make build-frontend
+
+      - name: Install e2e test harness
+        working-directory: services/orpheus_ui
+        run: make install-e2e
 
       - name: Run e2e tests
         working-directory: services/orpheus_ui

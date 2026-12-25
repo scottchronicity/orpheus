@@ -313,6 +313,81 @@ if $all_have_deploy; then
 fi
 
 # ---------------------------------------------------------------------------
+echo ""
+echo "Testing orpheus_ui e2e harness is opt-in"
+echo ""
+
+UI_MAKEFILE_DIR="$REPO_ROOT/services/orpheus_ui"
+FIXTURE_UI_ROOT="$TMPDIR_BASE/test_ui_e2e"
+FIXTURE_UI="$FIXTURE_UI_ROOT/services/orpheus_ui"
+FIXTURE_UI_BIN="$FIXTURE_UI_ROOT/bin"
+mkdir -p "$FIXTURE_UI" "$FIXTURE_UI_BIN"
+cp "$UI_MAKEFILE_DIR/Makefile" "$FIXTURE_UI/Makefile"
+ln -s "$REPO_ROOT/make" "$FIXTURE_UI_ROOT/make"
+
+# Stub node so the Playwright browser check can be exercised without Node or
+# a real browser cache. STUB_NODE_EXIT controls whether the browser is "found".
+cat > "$FIXTURE_UI_BIN/node" << 'STUB'
+#!/usr/bin/env bash
+exit "${STUB_NODE_EXIT:-0}"
+STUB
+chmod +x "$FIXTURE_UI_BIN/node"
+
+# -- Test: plain install does not pull Playwright or its browser -------------
+install_plan="$(make -C "$UI_MAKEFILE_DIR" -n install MAKE=true 2>&1)"
+if echo "$install_plan" | grep -q -- "-C backend install" \
+    && echo "$install_plan" | grep -q -- "-C frontend install" \
+    && ! echo "$install_plan" | grep -Eq "install-e2e|cd e2e|playwright"; then
+    pass "UI make install installs backend and frontend only"
+else
+    fail "UI make install still installs the e2e harness"
+fi
+
+# -- Test: install-e2e remains the explicit harness installer ----------------
+e2e_plan="$(make -C "$UI_MAKEFILE_DIR" -n install-e2e MAKE=true 2>&1)"
+if echo "$e2e_plan" | grep -q "cd e2e && npm install && npx playwright install chromium"; then
+    pass "UI make install-e2e installs Playwright and Chromium"
+else
+    fail "UI make install-e2e does not install Playwright and Chromium"
+fi
+
+# -- Test: test-e2e fails early and gives the target to run ------------------
+output="$(make -C "$FIXTURE_UI" test-e2e 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] \
+    && echo "$output" | grep -q "E2E test harness is not installed" \
+    && echo "$output" | grep -q "make install-e2e" \
+    && ! echo "$output" | grep -q "Building frontend"; then
+    pass "UI make test-e2e fails before building when harness is missing"
+else
+    fail "UI make test-e2e fails before building when harness is missing (rc=$rc)"
+fi
+
+# -- Test: Playwright package without Chromium is still an incomplete harness -
+mkdir -p "$FIXTURE_UI/e2e/node_modules/.bin"
+cat > "$FIXTURE_UI/e2e/node_modules/.bin/playwright" << 'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$FIXTURE_UI/e2e/node_modules/.bin/playwright"
+
+output="$(PATH="$FIXTURE_UI_BIN:$PATH" STUB_NODE_EXIT=1 make -C "$FIXTURE_UI" check-e2e 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] \
+    && echo "$output" | grep -q "E2E test harness is not installed" \
+    && echo "$output" | grep -q "make install-e2e"; then
+    pass "UI e2e check fails clearly when Chromium is missing"
+else
+    fail "UI e2e check fails clearly when Chromium is missing (rc=$rc)"
+fi
+
+# -- Test: complete harness passes the check ---------------------------------
+output="$(PATH="$FIXTURE_UI_BIN:$PATH" STUB_NODE_EXIT=0 make -C "$FIXTURE_UI" check-e2e 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ]; then
+    pass "UI e2e check passes when Playwright and Chromium are installed"
+else
+    fail "UI e2e check passes when Playwright and Chromium are installed (rc=$rc)"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo ""

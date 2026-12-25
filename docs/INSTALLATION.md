@@ -42,12 +42,14 @@ opinions into a single entity. Installing audio-motion without the classifiers a
 the correlator gives you a system that records and never identifies anything.
 
 A developer-style `make install` from the repository root additionally installs the
-dashboard frontend's dependencies and the end-to-end test harness, which downloads a
-private copy of Chromium (a few hundred MB) via Playwright. It does not produce a
-built bundle: `make -C services/orpheus_ui build-frontend` does that, and
-`make dev-stack` does not need one — it serves the dashboard from the Vite dev
-server. The per-service
-`make install-service` path used below does not — see
+dashboard frontend's dependencies, using the Node.js 20+ and npm on your `PATH`. It
+does not produce a built bundle: `make -C services/orpheus_ui build-frontend` does
+that, and `make dev-stack` does not need one — it serves the dashboard from the Vite
+dev server. It also does not install the end-to-end test harness; in
+`services/orpheus_ui`, `make install-e2e` installs Playwright and downloads its
+private copy of Chromium (a few hundred MB) when you need to run the e2e suite. The
+per-service `make install-service` path used below fetches its own Node.js and does
+not need Node.js on your `PATH` — see
 [Node.js: what needs it, and when](ORPHEUS_UI.md#nodejs-what-needs-it-and-when).
 
 Each service/agent has its own Python virtual environment but shares:

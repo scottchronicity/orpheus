@@ -24,7 +24,7 @@ include ../../make/common_deploy.mk
 # -- Phony declarations (component-specific only) ----------------------------
 .PHONY: help install install-backend install-frontend install-e2e \
 	run run-backend run-frontend \
-	test test-all test-backend test-frontend test-e2e test-kiosk-e2e kiosk-demo \
+	test test-all test-backend test-frontend check-e2e test-e2e test-kiosk-e2e kiosk-demo \
 	coverage lint format check clean clean-node \
 	build build-frontend \
 	update
@@ -39,10 +39,10 @@ help:
 	@echo "  systemd/   - Service files"
 	@echo ""
 	@echo "Local development (no sudo):"
-	@echo "  make install          Install all dependencies"
+	@echo "  make install          Install backend and frontend dependencies"
 	@echo "  make install-backend  Install Python backend only"
 	@echo "  make install-frontend Install Node frontend only"
-	@echo "  make install-e2e      Install Playwright for e2e tests"
+	@echo "  make install-e2e      Install Playwright and Chromium for e2e tests"
 	@echo "  make run              Run backend (port 8082)"
 	@echo "  make run-frontend     Run frontend dev server (port 5173)"
 	@echo "  make test             Run unit tests (backend + frontend)"
@@ -71,7 +71,7 @@ help:
 #==============================================================================
 # Install Targets
 #==============================================================================
-install: install-backend install-frontend install-e2e
+install: install-backend install-frontend
 	@echo "✓ All dependencies installed"
 
 install-backend:
@@ -122,9 +122,17 @@ test-frontend:
 # that open the equivalence store 500 on it (blank pages in e2e).
 ORPHEUS_E2E_DATA_ROOT ?= $(or $(ORPHEUS_DATA_ROOT),/tmp/orpheus-e2e-data)
 
-# Depends on build-frontend: the suite drives the BUILT bundle, so without it a
-# stale dist/ silently tests the previous version of the UI.
-test-e2e: build-frontend
+# The Playwright package and its Chromium build are opt-in (make install-e2e).
+# Check before building so a missing harness fails with the target to run.
+check-e2e:
+	@cd e2e && test -x node_modules/.bin/playwright \
+		&& node -e "const fs = require('fs'); const { chromium } = require('@playwright/test'); process.exit(fs.existsSync(chromium.executablePath()) ? 0 : 1)" \
+		|| { echo "❌ E2E test harness is not installed (Playwright or Chromium is missing)."; echo "   Run 'make install-e2e' from services/orpheus_ui to install it."; exit 1; }
+
+# check-e2e runs first for a clear failure; build-frontend is required because
+# the suite drives the BUILT bundle, so without it a stale dist/ silently tests
+# the previous version of the UI.
+test-e2e: check-e2e build-frontend
 	@echo "Running Playwright e2e tests (data root: $(ORPHEUS_E2E_DATA_ROOT))..."
 	@mkdir -p $(ORPHEUS_E2E_DATA_ROOT)
 	@cd e2e && ORPHEUS_DATA_ROOT=$(ORPHEUS_E2E_DATA_ROOT) npx playwright test

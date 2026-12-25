@@ -285,7 +285,7 @@ make coverage
 ### End-to-End Tests (Playwright)
 
 ```bash
-# Install Playwright (first time only)
+# Install Playwright and Chromium (opt-in, first time only)
 make install-e2e
 
 # Run e2e tests (requires backend + frontend running)

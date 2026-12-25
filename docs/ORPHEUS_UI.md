@@ -60,9 +60,10 @@ Two paths, and they get Node differently:
   newer** installed. This is the path every quickstart except the Jetson one follows,
   which is why they list Node as a prerequisite.
 
-The developer install also sets up the end-to-end test harness, which downloads a
-private copy of Chromium (a few hundred MB) through Playwright. That browser is used
-only by the e2e suite.
+`make install` does not install the end-to-end test harness. In
+`services/orpheus_ui`, `make install-e2e` installs the Playwright package and
+downloads its private copy of Chromium (a few hundred MB); only the e2e suite uses
+that browser.
 
 If `make install` fails with a missing `npm`, or with a Node engine error naming a
 version below 20, install a current Node.js and re-run it — nothing else needs
